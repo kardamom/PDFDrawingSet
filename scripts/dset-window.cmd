@@ -39,7 +39,7 @@ title dset %VERB% - %PROJ%
 if not exist "%DSET%" (
     echo Can't find dset at:
     echo   %DSET%
-    echo The project scripts expect to live in PDFConcat\Projects\^<project^>\
+    echo The project scripts expect to live in Drawing Set\Projects\^<project^>\
     goto :done
 )
 
