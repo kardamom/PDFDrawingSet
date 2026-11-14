@@ -1,0 +1,230 @@
+"""Recipe file (*.dset.yaml) parsing and validation."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+import yaml
+
+from . import DsetError
+from .sheets import METHODS
+
+ANCHOR_KINDS = ("start", "end", "before", "after", "replace", "after_page")
+
+
+@dataclass
+class Source:
+    file: str
+    pick: str = "newest"
+    pages: str = "all"
+    exclude: str = ""
+    sheet_ids: str = "auto"
+
+
+@dataclass
+class Anchor:
+    kind: str
+    value: str | int | None = None
+
+    def describe(self) -> str:
+        if self.value is None:
+            return self.kind
+        return f"{self.kind} {self.value}"
+
+
+@dataclass
+class Insert:
+    name: str
+    source: Source
+    position: Anchor
+
+
+@dataclass
+class Options:
+    bookmarks: str = "flat"  # flat | grouped | none
+    page_labels: bool = True
+    names_from_index: bool = True  # name consultant bookmarks from the cover's sheet index
+
+
+@dataclass
+class Recipe:
+    path: Path
+    output: str
+    primary: Source
+    inserts: list[Insert]
+    options: Options
+    variables: dict = field(default_factory=dict)
+
+    @property
+    def base(self) -> Path:
+        return self.path.parent
+
+    def output_path(self, when: datetime | None = None) -> Path:
+        name = _format(self.output, self.variables, when or datetime.now(), "output")
+        p = Path(name)
+        return p if p.is_absolute() else self.base / p
+
+    def output_glob(self) -> str:
+        """The output template with the date wildcarded, used to stop outputs being picked as inputs."""
+        return _format(self.output, self.variables, _Wild(), "output")
+
+    def existing_outputs(self) -> list[Path]:
+        """Previously built outputs of this recipe, newest first."""
+        import glob
+
+        pattern = self.output_glob()
+        full = pattern if Path(pattern).is_absolute() else str(self.base / pattern)
+        found = [Path(p) for p in glob.glob(full.replace("[", "[[]"))]
+        found = [p for p in found if p.is_file() and p.suffix.lower() == ".pdf"]
+        return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+class _Wild:
+    def __format__(self, spec):
+        return "*"
+
+
+def _format(template: str, variables: dict, date, what: str) -> str:
+    try:
+        return template.format(date=date, **variables)
+    except KeyError as e:
+        raise DsetError(f"{what}: unknown name {{{e.args[0]}}} — define '{e.args[0]}:' at the top of the recipe")
+    except (ValueError, IndexError) as e:
+        raise DsetError(f"{what}: bad template {template!r}: {e}")
+
+
+def _source(d, where: str) -> Source:
+    if isinstance(d, str):
+        d = {"file": d}
+    if not isinstance(d, dict) or "file" not in d:
+        raise DsetError(f"{where}: needs a 'file:' entry")
+    unknown = set(d) - {"file", "pick", "pages", "exclude", "sheet_ids"}
+    if unknown:
+        raise DsetError(f"{where}: unknown setting(s): {', '.join(sorted(unknown))}")
+    s = Source(
+        file=str(d["file"]),
+        pick=str(d.get("pick", "newest")),
+        pages=str(d.get("pages", "all")),
+        exclude=str(d.get("exclude", "") or ""),
+        sheet_ids=str(d.get("sheet_ids", "auto")),
+    )
+    if s.pick not in ("newest", "name"):
+        raise DsetError(f"{where}: pick must be 'newest' or 'name'")
+    if s.sheet_ids not in METHODS:
+        raise DsetError(f"{where}: sheet_ids must be one of {', '.join(METHODS)}")
+    return s
+
+
+def _anchor(v, where: str) -> Anchor:
+    if isinstance(v, str) and v in ("start", "end"):
+        return Anchor(v)
+    if isinstance(v, dict) and len(v) == 1:
+        (k, val), = v.items()
+        if k in ("before", "after", "replace"):
+            return Anchor(k, str(val))
+        if k == "after_page":
+            try:
+                return Anchor(k, int(val))
+            except (TypeError, ValueError):
+                raise DsetError(f"{where}: after_page needs a page number")
+    raise DsetError(
+        f"{where}: position must be 'start', 'end', or one of "
+        "{before: <sheet>}, {after: <sheet>}, {replace: <sheet>}, {after_page: <n>}"
+    )
+
+
+DEFAULT_OUTPUT = "pdf_out/{date:%Y_%m%d}_{address} - COMBINED.pdf"
+
+
+def find(path: str | Path) -> Path:
+    """Accept a recipe file or a project folder containing exactly one recipe."""
+    path = Path(path).resolve()
+    if path.is_dir():
+        found = sorted(path.glob("*.dset.yaml"))
+        if len(found) != 1:
+            what = "no" if not found else f"{len(found)}"
+            raise DsetError(f"{path}: expected one *.dset.yaml recipe, found {what}")
+        return found[0]
+    if not path.is_file():
+        raise DsetError(f"recipe not found: {path}")
+    return path
+
+
+def load(path: str | Path) -> Recipe:
+    path = find(path)
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as e:
+        raise DsetError(f"{path.name}: not valid YAML:\n{e}")
+    if not isinstance(data, dict):
+        raise DsetError(f"{path.name}: expected settings at the top level")
+
+    if "primary" not in data:
+        raise DsetError(f"{path.name}: missing 'primary:'")
+
+    # {project} is the project folder's name; {address} defaults to it.
+    variables = {"project": path.parent.name}
+    variables.update({k: v for k, v in data.items()
+                      if k not in ("output", "primary", "inserts", "options") and isinstance(v, (str, int, float))})
+    variables.setdefault("address", variables["project"])
+
+    inserts = []
+    for i, d in enumerate(data.get("inserts") or [], 1):
+        if not isinstance(d, dict):
+            raise DsetError(f"insert #{i}: expected name/file/position settings")
+        name = str(d.get("name") or f"Insert {i}")
+        if "position" not in d:
+            raise DsetError(f"{name}: missing 'position:'")
+        src = _source({k: v for k, v in d.items() if k not in ("name", "position")}, name)
+        inserts.append(Insert(name, src, _anchor(d["position"], name)))
+
+    names = [i.name for i in inserts]
+    dupes = {n for n in names if names.count(n) > 1}
+    if dupes:
+        raise DsetError(f"insert names must be unique: {', '.join(sorted(dupes))}")
+
+    opt = data.get("options") or {}
+    options = Options(bookmarks=str(opt.get("bookmarks", "flat")),
+                      page_labels=bool(opt.get("page_labels", True)),
+                      names_from_index=bool(opt.get("names_from_index", True)))
+    if options.bookmarks not in ("flat", "grouped", "none"):
+        raise DsetError("options.bookmarks must be flat, grouped or none")
+
+    output = str(data.get("output") or DEFAULT_OUTPUT)
+    return Recipe(path, output, _source(data["primary"], "primary"), inserts, options, variables)
+
+
+# --------------------------------------------------------------------------- page ranges
+
+_RANGE = re.compile(r"^\s*(\d+|end)\s*(?:-\s*(\d+|end))?\s*$", re.I)
+
+
+def parse_pages(spec: str, n: int, where: str = "pages") -> list[int]:
+    """'all', '2-end', '1,3,5-end' → 0-based indices (in the given order)."""
+    spec = (spec or "all").strip()
+    if spec.lower() == "all" or spec == "":
+        return list(range(n))
+    out: list[int] = []
+    for part in spec.split(","):
+        m = _RANGE.match(part)
+        if not m:
+            raise DsetError(f"{where}: can't read page range {part.strip()!r}")
+        a = n if m.group(1).lower() == "end" else int(m.group(1))
+        b = a if m.group(2) is None else (n if m.group(2).lower() == "end" else int(m.group(2)))
+        if not (1 <= a <= n and 1 <= b <= n) or b < a:
+            raise DsetError(f"{where}: range {part.strip()!r} is outside 1-{n}")
+        out.extend(range(a - 1, b))
+    return out
+
+
+def select_pages(src: Source, n: int, where: str) -> list[int]:
+    pages = parse_pages(src.pages, n, f"{where} pages")
+    if src.exclude:
+        drop = set(parse_pages(src.exclude, n, f"{where} exclude"))
+        pages = [p for p in pages if p not in drop]
+    if not pages:
+        raise DsetError(f"{where}: page selection is empty")
+    return pages

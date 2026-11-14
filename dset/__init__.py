@@ -1,0 +1,7 @@
+"""dset — assemble architectural drawing sets from a recipe."""
+
+__version__ = "0.1.0"
+
+
+class DsetError(Exception):
+    """A user-facing error: bad recipe, missing file, unresolvable anchor, etc."""

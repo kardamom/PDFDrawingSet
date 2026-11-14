@@ -1,0 +1,15 @@
+# Real client projects are private — never commit them.
+/Projects/
+pdf_out/
+
+# PDFs are excluded everywhere except the sample test project, which has been checked to
+# contain no seal, signature or firm details. Check any replacement the same way before committing.
+*.pdf
+!/test_projects/UA-Test Project-1.pdf
+
+# Python / tooling
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.claude/settings.local.json

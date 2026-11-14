@@ -1,0 +1,30 @@
+# Drawing-set recipe. Copy this folder to Projects\<project name>\ and rename this file
+# to "<ADDRESS>.dset.yaml" (any name ending .dset.yaml works; one per folder).
+# Rebuild: double-click Build.cmd, or   dset build "Projects\<project name>"
+# Paths are relative to this file. Output goes to pdf_out\ (default).
+
+address: 123 MAIN ST          # used in the output file name; defaults to the folder name
+
+primary:
+  # The Revit export. Matches "123 MAIN ST.pdf" or "2026_1114_123 MAIN ST.pdf"; newest wins.
+  file: "*123 MAIN ST.pdf"
+
+# Consultant sets: drop the PDFs in this folder and uncomment what applies.
+# Check placement first with:  dset preview "Projects\<project name>"
+inserts:
+#  - name: Civil
+#    file: "*(Civil).pdf"
+#    position: { after: "V1.0" }          # or { replace: "C-*" } if Revit has image copies of C-sheets
+#
+#  - name: Structural
+#    file: "*Structural*.pdf"
+#    position: { after: "A*" }            # after the last A-sheet
+#
+#  - name: Title 24
+#    file: "*T24*.pdf"
+#    position: { after: "Q*" }            # or { replace: "T24-*" } if Revit has T24 placeholder sheets
+
+options:
+  bookmarks: flat           # flat | grouped | none
+  page_labels: true
+  names_from_index: true    # name consultant bookmarks from the cover's sheet index
