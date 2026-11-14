@@ -91,8 +91,8 @@ Otherwise they are left alone and the build says why.
 .venv\Scripts\python -m pytest
 ```
 
-The unit tests generate their own PDFs. `test_projects\` holds a sample Revit export used as an
-end-to-end test case.
+The unit tests generate their own PDFs. `test_projects\` holds a sample Revit export used by the
+end-to-end tests in `tests\test_sample_project.py` (skipped if the PDF is missing).
 
 ## Licence
 
