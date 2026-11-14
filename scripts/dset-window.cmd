@@ -1,4 +1,6 @@
 @echo off
+rem SPDX-License-Identifier: AGPL-3.0-only
+rem Part of dset. Licensed under the GNU Affero General Public License v3.0; see LICENSE.
 rem Shared runner for the project folders' Build.cmd / Sheets.cmd.
 rem   call dset-window.cmd <build|sheets> "<project folder>"
 rem Opens a tall, purple console window, runs dset, and waits for a key.

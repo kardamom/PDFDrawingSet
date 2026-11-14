@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Part of dset. Licensed under the GNU Affero General Public License v3.0; see LICENSE.
 # Drawing-set recipe. Copy this folder to Projects\<project name>\ and rename this file
 # to "<ADDRESS>.dset.yaml" (any name ending .dset.yaml works; one per folder).
 # Rebuild: double-click Build.cmd, or   dset build "Projects\<project name>"

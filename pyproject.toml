@@ -7,7 +7,7 @@ name = "dset"
 version = "0.1.0"
 description = "Assemble architectural drawing sets from a primary PDF plus consultant PDFs, driven by a reusable recipe."
 requires-python = ">=3.10"
-license = { text = "AGPL-3.0" }
+license = { text = "AGPL-3.0-only" }
 dependencies = [
     "pikepdf>=9",
     "pymupdf>=1.24",

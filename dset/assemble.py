@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Part of dset. Licensed under the GNU Affero General Public License v3.0; see LICENSE.
+
 """Plan and build a combined drawing set."""
 
 from __future__ import annotations

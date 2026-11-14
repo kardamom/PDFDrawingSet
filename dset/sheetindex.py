@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Part of dset. Licensed under the GNU Affero General Public License v3.0; see LICENSE.
+
 """Read the sheet index (sheet list) printed on a cover sheet, and compare it with bookmarks.
 
 The index is found by its header (a text block containing SHEET / NUMBER / NAME). Below
