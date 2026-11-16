@@ -85,6 +85,7 @@ inserts:
     ("GN - L.A. COUNTY PW STANDARD NOTES", "GN"),
     ("C-0.1 TITLE SHEET", "C-0.1"),
     ("S2.01", "S2.01"),
+    ("A1.0-W1 - SITE WALL PLAN", "A1.0-W1"),
     ("Detail-S0.1", None),
     ("123 Main St,-S2.1.pdf", None),
     ("Sheets and Views", None),

@@ -66,6 +66,7 @@ def _lines(page) -> list[dict]:
                 "text": " ".join(s["text"].strip() for s in spans),
                 "size": round(spans[0]["size"], 1),
                 "font": spans[0]["font"],
+                "base": spans[0]["origin"][1],  # baseline: rows in different font sizes share it
             })
     return out
 
@@ -75,54 +76,82 @@ def _is_id(text: str) -> bool:
     return sid is not None and not rest
 
 
+_NUMBER_HEADERS = ("NUMBER", "SHEET NUMBER", "SHEET NO.", "NO.")
+_NAME_HEADERS = ("SHEET NAME", "NAME", "SHEET TITLE", "TITLE", "DESCRIPTION")
+
+
+def _style(l: dict) -> tuple:
+    return l["size"], l["font"]
+
+
+def _same_row(a: dict, b: dict) -> bool:
+    """Numbers and names in different font sizes share either their top edge or their baseline."""
+    return abs(a["bbox"][1] - b["bbox"][1]) < 3 or abs(a["base"] - b["base"]) < 2
+
+
 def _parse_page(page, pno: int) -> list[IndexEntry]:
     lines = _lines(page)
-    headers = [ln for ln in lines if _norm(ln["text"]) in ("NUMBER", "SHEET NUMBER", "SHEET NO.", "NO.")]
+    # A number header counts only with a SHEET NAME / NAME / TITLE partner on roughly the same row.
+    headers = [h for h in lines if _norm(h["text"]) in _NUMBER_HEADERS
+               and any(_norm(l["text"]) in _NAME_HEADERS and abs(l["bbox"][3] - h["bbox"][3]) < 8
+                       and l["bbox"][0] > h["bbox"][0] for l in lines)]
     entries: list[IndexEntry] = []
     for h in headers:
         hx0, hy1 = h["bbox"][0], h["bbox"][3]
-        # The header must have a SHEET NAME / NAME / TITLE partner on roughly the same row.
-        if not any(_norm(l["text"]) in ("SHEET NAME", "NAME", "SHEET TITLE", "TITLE", "DESCRIPTION")
-                   and abs(l["bbox"][3] - hy1) < 8 and l["bbox"][0] > hx0 for l in lines):
-            continue
-        below = [l for l in lines if l["bbox"][1] >= hy1 - 1 and l["bbox"][1] < hy1 + 4000]
-        ids = sorted((l for l in below if _is_id(l["text"]) and abs(l["bbox"][0] - hx0) < 25),
-                     key=lambda l: l["bbox"][1])
+        # A long list may be split into side-by-side tables: this one ends where the next begins.
+        # (Numbers may start a little left of their header, hence the margin.)
+        right = min((o["bbox"][0] - 25 for o in headers if o["bbox"][0] > hx0 + 30
+                     and abs(o["bbox"][3] - hy1) < 8), default=float(page.rect.width))
+        below = [l for l in lines if l["bbox"][1] >= hy1 - 1 and l["bbox"][0] < right]
+        ids = [l for l in below if _is_id(l["text"]) and abs(l["bbox"][0] - hx0) < 25]
         if not ids:
             continue
         idx_x = Counter(round(l["bbox"][0]) for l in ids).most_common(1)[0][0]
-        ref = ids[0]
-        ids = [l for l in ids if abs(l["bbox"][0] - idx_x) < 3 and l["size"] == ref["size"]]
+        id_style = Counter(_style(l) for l in ids if abs(l["bbox"][0] - idx_x) < 3).most_common(1)[0][0]
+        # Every line in the number column, in the number column's style, is a row - including
+        # numbers dset can't otherwise read, like "1 OF 1" for a consultant's survey.
+        col = sorted((l for l in below if abs(l["bbox"][0] - idx_x) < 3 and _style(l) == id_style
+                      and (_is_id(l["text"]) or len(l["text"]) <= 12)), key=lambda l: l["bbox"][1])
 
         # Keep the contiguous run of rows starting under the header (stop at a big gap).
-        pitch = min((b["bbox"][1] - a["bbox"][1] for a, b in zip(ids, ids[1:])
+        pitch = min((b["bbox"][1] - a["bbox"][1] for a, b in zip(col, col[1:])
                      if b["bbox"][1] - a["bbox"][1] > 1), default=15)
-        run = [ids[0]]
-        for l in ids[1:]:
+        run = [col[0]]
+        for l in col[1:]:
             if l["bbox"][1] - run[-1]["bbox"][1] > pitch * 4:
                 break
             run.append(l)
         top, bottom = run[0]["bbox"][1] - 2, run[-1]["bbox"][3] + pitch * 3
 
-        cands = [l for l in below if top <= l["bbox"][1] <= bottom and l["bbox"][0] > idx_x + 10
-                 and l["size"] == ref["size"] and l["font"] == ref["font"] and not _is_id(l["text"])]
-        if cands:
-            name_x = Counter(round(l["bbox"][0]) for l in cands).most_common(1)[0][0]
-            names = sorted((l for l in cands if abs(l["bbox"][0] - name_x) < 4), key=lambda l: l["bbox"][1])
-        else:
-            names = []
+        # The name column: the nearest text to the right of each sheet number on the same row.
+        # Its style is taken from those lines, since names are often smaller than the numbers.
+        in_col = {id(l) for l in col}
+        firsts = []
+        for r in run:
+            beside = [l for l in below if _same_row(l, r)
+                      and l["bbox"][0] > r["bbox"][2] and id(l) not in in_col]
+            if beside:
+                firsts.append(min(beside, key=lambda l: l["bbox"][0]))
+        names = []
+        if firsts:
+            name_x = Counter(round(l["bbox"][0]) for l in firsts).most_common(1)[0][0]
+            at_x = [l for l in firsts if abs(l["bbox"][0] - name_x) < 4]
+            name_style = Counter(_style(l) for l in at_x).most_common(1)[0][0]
+            names = sorted((l for l in below if top <= l["bbox"][1] <= bottom
+                            and abs(l["bbox"][0] - name_x) < 4 and _style(l) == name_style),
+                           key=lambda l: l["bbox"][1])
 
-        rows = [[l["text"], "", l["bbox"][1]] for l in run]
+        rows = [[l, ""] for l in run]
         for n in names:
-            y = n["bbox"][1]
-            same = [r for r in rows if abs(r[2] - y) < 3]
+            same = [r for r in rows if _same_row(r[0], n)]
             if same:
                 same[0][1] = (same[0][1] + " " + n["text"]).strip()
             else:  # wrapped continuation of the row above
-                above = [r for r in rows if r[2] < y]
-                if above and y - above[-1][2] < pitch * 3:
+                y = n["base"]
+                above = [r for r in rows if r[0]["base"] < y]
+                if above and y - above[-1][0]["base"] < pitch * 3:
                     above[-1][1] = (above[-1][1] + " " + n["text"]).strip()
-        entries += [IndexEntry(sid, name, pno) for sid, name, _ in rows]
+        entries += [IndexEntry(l["text"], name, pno) for l, name in rows]
     return entries
 
 
@@ -136,6 +165,16 @@ def parse_index(path: Path, pages: int = 3) -> list[IndexEntry]:
             if found:
                 return found
     return []
+
+
+def _strip_id(title: str, sid: str) -> str | None:
+    """The name part of a bookmark that starts with `sid` ("1 OF 1 - SURVEY" -> "SURVEY"), else None."""
+    t, n = _norm(title), _norm(sid)
+    if t == n:
+        return ""
+    if t.startswith(n) and not t[len(n)].isalnum():
+        return t[len(n):].lstrip(" -–—:")
+    return None
 
 
 def compare(path: Path, index_pages: int = 3) -> Report:
@@ -171,6 +210,8 @@ def compare(path: Path, index_pages: int = 3) -> Report:
     for e in index:
         key = e.sheet_id.upper()
         hits = by_id.get(key, [])
+        if not hits:  # a sheet number dset can't read on its own, e.g. "1 OF 1": match it as text
+            hits = [b for b in bms if b[0] is None and _strip_id(b[1], e.sheet_id) is not None]
         not_used = bool(NOT_USED.match(e.name))
         if not hits:
             if not_used:
@@ -191,7 +232,7 @@ def compare(path: Path, index_pages: int = 3) -> Report:
             rep.rows.append(Row(e.sheet_id, e.name, b[1], b[2], "REVIT INDEX SAYS NOT USED, but sheet is in the PDF", True))
             add("Marked NOT USED in the Revit sheet index but present in the PDF", f"{e.sheet_id}")
             continue
-        bname = sheets.parse_title(b[1])[1]
+        bname = sheets.parse_title(b[1])[1] if b[0] else _strip_id(b[1], e.sheet_id)
         if not bname:
             rep.rows.append(Row(e.sheet_id, e.name, b[1], b[2], "ok (PDF bookmark has number only)", False))
         elif _norm(bname) == _norm(e.name):

@@ -69,3 +69,47 @@ def test_no_index(tmp_path):
     doc.save(tmp_path / "d.pdf")
     with pytest.raises(DsetError, match="no sheet index"):
         compare(tmp_path / "d.pdf")
+
+
+def make_split_set(path: Path, bookmarks: list[tuple[str, int]]) -> Path:
+    """A cover laid out like 441 Punahou: the list split into two side-by-side tables, numbers
+    in a bigger font than names, and a project description in the numbers' font to the right."""
+    doc = pymupdf.open()
+    for _ in range(max(p for _, p in bookmarks)):
+        doc.new_page(width=2592, height=1728)
+    pg = doc[0]
+    tables = [(47, [("A0.0", "COVER SHEET"), ("GN", "LA COUNTY NOTES"), ("1 OF 1", "SURVEY"),
+                    ("A1.0", "SITE PLAN"), ("A1.0-W1", "SITE WALL PLAN")]),
+              (335, [("S-1.1", "STRUCTURAL TITLE SHEET"), ("T24-1", "T24-1"), ("E1.1", "ELECTRICAL PLAN")])]
+    for x, rows in tables:
+        pg.insert_text((x, 130), "NUMBER", fontsize=14)
+        pg.insert_text((x + 125, 130), "SHEET NAME", fontsize=14)
+        y = 150
+        for sid, name in rows:
+            pg.insert_text((x, y), sid, fontsize=14)
+            pg.insert_text((x + 75, y), name, fontsize=10)
+            y += 20
+    for i, text in enumerate(["PROJECT DESCRIPTION", "(N) R-3/U", "2,762 SF (1,562 HOUSE + 600 SF GARAGE +",
+                              "600 SF BADMINTON COURT)"]):
+        pg.insert_text((2088, 130 + 20 * i), text, fontsize=14)
+    pg.insert_text((638, 150), "DEFERRED SUBMITTALS WILL BE MADE FOR:", fontsize=14)
+    doc.set_toc([[1, t, p] for t, p in bookmarks])
+    doc.save(path)
+    return path
+
+
+def test_parse_split_index(tmp_path):
+    idx = parse_index(make_split_set(tmp_path / "s.pdf", [("A0.0 - COVER SHEET", 1)]))
+    assert [(e.sheet_id, e.name) for e in idx] == [
+        ("A0.0", "COVER SHEET"), ("GN", "LA COUNTY NOTES"), ("1 OF 1", "SURVEY"), ("A1.0", "SITE PLAN"),
+        ("A1.0-W1", "SITE WALL PLAN"), ("S-1.1", "STRUCTURAL TITLE SHEET"), ("T24-1", "T24-1"),
+        ("E1.1", "ELECTRICAL PLAN")]
+
+
+def test_compare_unreadable_sheet_number(tmp_path):
+    bm = [("A0.0 - COVER SHEET", 1), ("GN - LA COUNTY NOTES", 2), ("1 OF 1 - SURVEY", 3), ("A1.0 - SITE PLAN", 4),
+          ("A1.0-W1 - SITE WALL PLAN", 5), ("T24-1 - T24-1", 6), ("E1.1 - ELECTRICAL PLAN", 7)]
+    rep = compare(make_split_set(tmp_path / "c.pdf", bm))
+    status = {r.sheet_id: r.status for r in rep.rows}
+    assert status["1 OF 1"] == "ok" and status["A1.0-W1"] == "ok"
+    assert set(rep.problems) == {"In the Revit sheet index but no PDF bookmark"}
