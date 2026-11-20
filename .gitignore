@@ -1,4 +1,4 @@
-# Real client projects are private — never commit them.
+# Real client projects are private and live in D:\Projects\Clients; ignored here as a safety net.
 /Projects/
 pdf_out/
 

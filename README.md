@@ -14,12 +14,13 @@ python -m venv .venv
 
 ## Workflow
 
-The tool works in its own `Projects\` folder, not in your Revit or Google Drive work folders.
-`Projects\` is git-ignored, so real client work never ends up in the repository.
+Project folders live outside this repository, so real client work never ends up in it. The
+double-click helpers expect this layout, with the repository at `Apps\PDFDrawingSet`:
 
 ```
 Projects\
-└── 123 Main St\                   one folder per project
+├── Apps\PDFDrawingSet\                 this repository
+└── Clients\123 Main St\Drawing Set\    one folder per project
     ├── 123 MAIN ST.dset.yaml       recipe
     ├── Build.cmd, Sheets.cmd       double-click helpers (copied from project-template\)
     ├── 123 MAIN ST.pdf             Revit export (master)
@@ -27,9 +28,9 @@ Projects\
     └── pdf_out\                    combined sets, dated; old ones are kept
 ```
 
-1. Create a project: copy `project-template\` to `Projects\<project name>\` and edit the recipe.
+1. Create a project: copy `project-template\` to `Clients\<project name>\Drawing Set\` and edit the recipe.
 2. Export from Revit into the project folder (consultant PDFs go there too).
-3. Double-click `Build.cmd` (or run `dset build "Projects\123 Main St"`), then `Sheets.cmd` to
+3. Double-click `Build.cmd` (or run `dset build "Clients\123 Main St\Drawing Set"`), then `Sheets.cmd` to
    check the result against the cover's sheet index. Window size and colours are set once in
    `scripts\dset-window.cmd` (`COLS`, `ROWS`, `COLOUR` at the top).
 4. Take the result from `pdf_out\` (e.g. drag it into Google Drive on the web).
