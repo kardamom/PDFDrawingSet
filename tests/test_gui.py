@@ -19,7 +19,7 @@ from PySide6.QtCore import QCoreApplication, QSettings, Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from dset.gui import style  # noqa: E402
-from dset.gui.app import NOT_CHECKED, PROBLEM, MainWindow, placement  # noqa: E402
+from dset.gui.app import NOT_CHECKED, PROBLEM, MainWindow, app_icon, placement  # noqa: E402
 from dset.recipe import Anchor  # noqa: E402
 
 SAMPLE = Path(__file__).resolve().parents[1] / "test_projects" / "UA-Test Project-1.pdf"
@@ -506,3 +506,10 @@ def test_open_last_build_only_when_there_is_one(window, project):
     assert window.newest_btn.isEnabled()
     window.open_newest()
     assert window.opened and window.opened[-1].suffix == ".pdf"
+
+
+def test_app_icon_has_every_taskbar_size(qapp):
+    icon = app_icon()
+    assert not icon.isNull()
+    sizes = {s.width() for s in icon.availableSizes()}
+    assert {16, 24, 32, 48, 256} <= sizes

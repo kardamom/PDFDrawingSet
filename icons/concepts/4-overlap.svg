@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><g transform="translate(128 128) scale(1.14) translate(-128 -128)">
+<g fill="#f99d1b" fill-opacity="0.38">
+  <circle cx="128" cy="90" r="64"/><circle cx="90" cy="156" r="64"/><circle cx="166" cy="156" r="64"/>
+</g>
+<circle cx="128" cy="134" r="34" fill="#f99d1b"/>
+<circle cx="128" cy="134" r="14" fill="#fdbf68"/></g></svg>

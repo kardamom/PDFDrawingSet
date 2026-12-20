@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QElapsedTimer, QSettings, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QFontDatabase, QKeySequence, QShortcut
+from PySide6.QtGui import QBrush, QColor, QFontDatabase, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
     QHeaderView, QLabel, QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QStyledItemDelegate,
@@ -1015,10 +1015,29 @@ class MainWindow(QMainWindow):
         super().closeEvent(e)
 
 
+ICON = Path(__file__).resolve().parent / "dset.ico"
+
+
+def app_icon() -> QIcon:
+    return QIcon(str(ICON))
+
+
+def _own_taskbar_button() -> None:
+    """Give dset its own taskbar button and icon instead of grouping under python.exe."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("dset.drawingset.gui")
+        except (AttributeError, OSError):
+            pass
+
+
 def run(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    _own_taskbar_button()
     app = QApplication.instance() or QApplication([sys.argv[0]])
     app.setApplicationName("dset")
+    app.setWindowIcon(app_icon())
     style.apply(app)
     w = MainWindow()
     w.show()

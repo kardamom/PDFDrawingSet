@@ -28,5 +28,8 @@ dset-gui = "dset.gui:main"
 [tool.setuptools]
 packages = ["dset", "dset.gui"]
 
+[tool.setuptools.package-data]
+"dset.gui" = ["dset.ico", "dset.svg"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
