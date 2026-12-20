@@ -13,15 +13,20 @@ INDEX = [("A0.0", "TITLE SHEET"), ("A1.0", "SITE PLAN"), ("A1.1", "FLOOR PLAN WI
          ("A3.2", "NOT USED"), ("S1.0", "FOUNDATION PLAN"), ("E1.0", "ELECTRICAL PLAN")]
 
 
-def make_set(path: Path, bookmarks: list[tuple[str, int]], wrap_third=True) -> Path:
+def make_set(path: Path, bookmarks: list[tuple[str, int]], wrap_third=True,
+             headers=("NUMBER", "SHEET NAME")) -> Path:
     doc = pymupdf.open()
     pages = max(p for _, p in bookmarks) if bookmarks else 1
     for _ in range(pages):
         doc.new_page(width=2592, height=1728)
     pg = doc[0]
-    pg.insert_text((50, 100), "SHEET", fontsize=14)
-    pg.insert_text((48, 118), "NUMBER", fontsize=14)
-    pg.insert_text((220, 118), "SHEET NAME", fontsize=14)
+    if headers[0] == "NUMBER":
+        pg.insert_text((50, 100), "SHEET", fontsize=14)
+    if len(headers) == 1:  # both headings in one line of text
+        pg.insert_text((48, 118), headers[0], fontsize=14)
+    else:
+        pg.insert_text((48, 118), headers[0], fontsize=14)
+        pg.insert_text((220, 118), headers[1], fontsize=14)
     y = 150
     for sid, name in INDEX:
         pg.insert_text((44, y), sid, fontsize=10)
@@ -40,6 +45,15 @@ def make_set(path: Path, bookmarks: list[tuple[str, int]], wrap_third=True) -> P
 
 def test_parse_index(tmp_path):
     idx = parse_index(make_set(tmp_path / "a.pdf", [("A0.0 - TITLE SHEET", 1)]))
+    assert [(e.sheet_id, e.name) for e in idx] == INDEX
+
+
+@pytest.mark.parametrize("headers", [("NAME", "TITLE"), ("NUMBER", "TITLE"), ("NO.", "NAME"), ("SHEET", "NAME"),
+                                     ("NUMBER NAME",), ("NAME TITLE",)])
+def test_parse_index_other_headers(tmp_path, headers):
+    """Sheet lists titled NAME | TITLE (the number under NAME), other plain header words, or both
+    headings in one line of text."""
+    idx = parse_index(make_set(tmp_path / "a.pdf", [("A0.0 - TITLE SHEET", 1)], headers=headers))
     assert [(e.sheet_id, e.name) for e in idx] == INDEX
 
 

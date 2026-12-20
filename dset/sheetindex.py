@@ -76,8 +76,10 @@ def _is_id(text: str) -> bool:
     return sid is not None and not rest
 
 
-_NUMBER_HEADERS = ("NUMBER", "SHEET NUMBER", "SHEET NO.", "NO.")
+_NUMBER_HEADERS = ("NUMBER", "SHEET NUMBER", "SHEET NO.", "NO.", "SHEET", "NAME")  # NAME | TITLE tables too
 _NAME_HEADERS = ("SHEET NAME", "NAME", "SHEET TITLE", "TITLE", "DESCRIPTION")
+# Both headings in one line of text, as some exports write them ("NUMBER NAME", "NAME TITLE").
+_BOTH_HEADERS = {f"{a} {b}" for a in _NUMBER_HEADERS for b in _NAME_HEADERS if a != b}
 
 
 def _style(l: dict) -> tuple:
@@ -91,10 +93,14 @@ def _same_row(a: dict, b: dict) -> bool:
 
 def _parse_page(page, pno: int) -> list[IndexEntry]:
     lines = _lines(page)
-    # A number header counts only with a SHEET NAME / NAME / TITLE partner on roughly the same row.
-    headers = [h for h in lines if _norm(h["text"]) in _NUMBER_HEADERS
+    # A number header counts only with a SHEET NAME / NAME / TITLE partner to its right on roughly
+    # the same row, and with sheet numbers under it: so in a NUMBER | NAME table the NAME header,
+    # which may have another table's NAME to its right, isn't taken for a number column.
+    headers = [h for h in lines if (_norm(h["text"]) in _BOTH_HEADERS or _norm(h["text"]) in _NUMBER_HEADERS
                and any(_norm(l["text"]) in _NAME_HEADERS and abs(l["bbox"][3] - h["bbox"][3]) < 8
-                       and l["bbox"][0] > h["bbox"][0] for l in lines)]
+                       and l["bbox"][0] > h["bbox"][0] for l in lines))
+               and any(_is_id(l["text"]) and l["bbox"][1] >= h["bbox"][3] - 1
+                       and abs(l["bbox"][0] - h["bbox"][0]) < 25 for l in lines)]
     entries: list[IndexEntry] = []
     for h in headers:
         hx0, hy1 = h["bbox"][0], h["bbox"][3]
@@ -181,7 +187,7 @@ def compare(path: Path, index_pages: int = 3) -> Report:
     index = parse_index(path, index_pages)
     if not index:
         raise DsetError(f"{path.name}: no sheet index found on the first {index_pages} page(s) "
-                        f"(looked for a 'SHEET NUMBER / SHEET NAME' table)")
+                        f"(looked for a sheet list headed NUMBER / NAME, NAME / TITLE or similar)")
 
     with pikepdf.open(path) as pdf:
         entries = sheets.outline_entries(pdf)

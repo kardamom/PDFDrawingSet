@@ -86,6 +86,9 @@ inserts:
     ("C-0.1 TITLE SHEET", "C-0.1"),
     ("S2.01", "S2.01"),
     ("A1.0-W1 - SITE WALL PLAN", "A1.0-W1"),
+    ("T24-a - TITLE 24", "T24-a"),  # a single-letter suffix, any case
+    ("T24-B", "T24-B"),
+    ("A-North elevation", None),
     ("Detail-S0.1", None),
     ("123 Main St,-S2.1.pdf", None),
     ("Sheets and Views", None),

@@ -19,9 +19,9 @@ from pathlib import Path
 import pikepdf
 
 # A sheet number at the start of a label/bookmark: "A0.0", "A1.1.2", "C-0.1",
-# "T24-1.1", "S2.01", "A1.0-W1", "GN". Followed by a separator (" - ", ":", space) or the end.
+# "T24-1.1", "S2.01", "A1.0-W1", "T24-a", "GN". Followed by a separator (" - ", ":", space) or the end.
 _TITLE_RE = re.compile(
-    r"^\s*(?P<id>[A-Z]{1,4}\d*(?:[-.][A-Z]?\d+[A-Z]?)+|[A-Z]{1,4}\d+[A-Z]?|[A-Z]{2,4})"
+    r"^\s*(?P<id>[A-Z]{1,4}\d*(?:[-.](?:[A-Z]?\d+[A-Z]?|[A-Za-z](?![A-Za-z])))+|[A-Z]{1,4}\d+[A-Z]?|[A-Z]{2,4})"
     r"(?:\s*[-–—:]\s+|\s+|$)(?P<title>.*)$"
 )
 # A sheet number standing alone in title-block text. Requires a dot ("S0.1",
