@@ -38,6 +38,20 @@ class Anchor:
         return f"{self.kind} {self.value}"
 
 
+def placement_words(a: Anchor) -> str:
+    """An insert's position in words: 'after the last A*', 'replaces C-*', 'at the end'."""
+    v = a.value
+    pattern = isinstance(v, str) and any(c in v for c in "*?")
+    return {
+        "start": "at the start",
+        "end": "at the end",
+        "before": f"before the first {v}" if pattern else f"before {v}",
+        "after": f"after the last {v}" if pattern else f"after {v}",
+        "replace": f"replaces {v}",
+        "after_page": f"after page {v}",
+    }.get(a.kind, a.describe())
+
+
 @dataclass
 class Insert:
     name: str

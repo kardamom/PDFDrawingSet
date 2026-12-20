@@ -23,16 +23,17 @@ from typing import Callable
 from PySide6.QtCore import QElapsedTimer, QSettings, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFontDatabase, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
     QHeaderView, QLabel, QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QStyledItemDelegate,
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from .. import DsetError, __version__, recipe as recipe_mod, sources
+from .. import DsetError, __version__, recipe as recipe_mod, recipe_edit, sources
 from ..assemble import PRIMARY, Plan, build, display_title, plan
 from ..recipe import Anchor, Recipe
 from ..sheetindex import Report, compare
 from . import style
+from .editor import SettingsDialog, SourceDialog
 
 MAX_RECENT = 10
 INK = QColor(style.TEXT)  # text on tinted rows
@@ -118,18 +119,7 @@ def project_name(recipe_path: Path) -> str:
     return name[: -len(".dset.yaml")] if name.lower().endswith(".dset.yaml") else recipe_path.stem
 
 
-def placement(a: Anchor) -> str:
-    """An insert's position in words."""
-    v = a.value
-    pattern = isinstance(v, str) and any(c in v for c in "*?")
-    return {
-        "start": "at the start",
-        "end": "at the end",
-        "before": f"before the first {v}" if pattern else f"before {v}",
-        "after": f"after the last {v}" if pattern else f"after {v}",
-        "replace": f"replaces {v}",
-        "after_page": f"after page {v}",
-    }.get(a.kind, a.describe())
+placement = recipe_mod.placement_words  # an insert's position in words
 
 
 def source_tints(r: Recipe) -> dict[str, QColor | None]:
@@ -253,6 +243,11 @@ class MainWindow(QMainWindow):
         self.open_btn.setToolTip("Pick a project folder, one with a .dset.yaml recipe (Ctrl+O)")
         self.open_btn.clicked.connect(lambda: self.choose_project())
         row.addWidget(self.open_btn)
+        self.new_btn = QPushButton("New project…")
+        self.new_btn.setToolTip("Start a project in a folder of PDFs: dset writes a recipe, guessing the Revit "
+                                "export and the consultant sets from the files (Ctrl+N)")
+        self.new_btn.clicked.connect(lambda: self.new_project())
+        row.addWidget(self.new_btn)
         v.addLayout(row)
 
         acts = QHBoxLayout()
@@ -283,11 +278,11 @@ class MainWindow(QMainWindow):
         acts.addStretch(1)
         v.addLayout(acts)
 
-        # Input files: one row per source PDF. (Choosing files per row comes later.)
+        # Input files: one row per source PDF, editable (double-click a row, or the buttons below).
         inputs = QGroupBox("Input files")
         iv = QVBoxLayout(inputs)
-        self.inputs_hint = _label("Choose a project from the list, click Open project…, or drop a project "
-                                  "folder on this window.", "muted")
+        self.inputs_hint = _label("Choose a project from the list, click Open project…, drop a project "
+                                  "folder on this window, or start one with New project….", "muted")
         iv.addWidget(self.inputs_hint)
         self.inputs_table = _table(["Source", "File", "Folder", "Placement", "Pages", "Sheet numbers from",
                                     "Modified"], stretch=1)
@@ -297,7 +292,36 @@ class MainWindow(QMainWindow):
         self.inputs_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.inputs_table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.inputs_table.setVisible(False)
+        self.inputs_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.inputs_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.inputs_table.cellDoubleClicked.connect(lambda row, _col: self.edit_source(row))
+        self.inputs_table.itemSelectionChanged.connect(self._update_edit_buttons)
         iv.addWidget(self.inputs_table)
+        edits = QHBoxLayout()
+        self.edit_btn = QPushButton("Edit…")
+        self.edit_btn.setToolTip("Change the selected source: its folder, file pattern, pages and placement "
+                                 "(or double-click the row)")
+        self.edit_btn.clicked.connect(lambda: self.edit_source())
+        self.add_btn = QPushButton("Add consultant…")
+        self.add_btn.setToolTip("Add a consultant set to the recipe")
+        self.add_btn.clicked.connect(lambda: self.add_source())
+        self.remove_btn = QPushButton("Remove")
+        self.remove_btn.setToolTip("Take the selected consultant set out of the recipe (its PDF is not touched)")
+        self.remove_btn.clicked.connect(lambda: self.remove_source())
+        self.up_btn = QPushButton("Move up")
+        self.down_btn = QPushButton("Move down")
+        for b in (self.up_btn, self.down_btn):
+            b.setToolTip("Consultant sets are placed in this order; it matters when two go at the same place")
+        self.up_btn.clicked.connect(lambda: self.move_source(-1))
+        self.down_btn.clicked.connect(lambda: self.move_source(1))
+        self.settings_btn = QPushButton("Project settings…")
+        self.settings_btn.setToolTip("Address, output file name, bookmarks and page labels")
+        self.settings_btn.clicked.connect(lambda: self.edit_settings())
+        for b in (self.edit_btn, self.add_btn, self.remove_btn, self.up_btn, self.down_btn):
+            edits.addWidget(b)
+        edits.addStretch(1)
+        edits.addWidget(self.settings_btn)
+        iv.addLayout(edits)
         v.addWidget(inputs)
 
         output = QGroupBox("Output")
@@ -317,10 +341,12 @@ class MainWindow(QMainWindow):
         og.addWidget(_label("Next build", "muted"), 1, 0)
         self.next_label = _label("-", selectable=True)
         og.addWidget(self.next_label, 1, 1, 1, 3)
-        og.addWidget(_label("Newest build", "muted"), 2, 0)
+        og.addWidget(_label("Last build", "muted"), 2, 0)
         self.newest_label = _label("-", selectable=True)
         og.addWidget(self.newest_label, 2, 1)
-        self.newest_btn = QPushButton("Open newest build")
+        self.newest_btn = QPushButton("Open last build")
+        self.newest_btn.setObjectName("accent")
+        self.newest_btn.setToolTip("Open the most recent build in your PDF viewer")
         self.newest_btn.clicked.connect(self.open_newest)
         og.addWidget(self.newest_btn, 2, 2, 1, 2)
         v.addWidget(output)
@@ -388,6 +414,7 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("F5"), self, self.preview)
         QShortcut(QKeySequence("Ctrl+B"), self, self.build)
         QShortcut(QKeySequence("Ctrl+O"), self, lambda: self.choose_project())
+        QShortcut(QKeySequence("Ctrl+N"), self, lambda: self.new_project())
 
     # ----------------------------------------------------------------- log
 
@@ -429,11 +456,16 @@ class MainWindow(QMainWindow):
     def _set_busy(self, busy: bool, what: str = "") -> None:
         has_project = self.recipe_path is not None
         for b in (self.preview_btn, self.build_btn, self.sheets_build_btn, self.sheets_master_btn,
-                  self.output_choose_btn, self.output_open_btn, self.newest_btn):
+                  self.output_choose_btn, self.output_open_btn):
             b.setEnabled(has_project and not busy)
-        for b in (self.sheets_pdf_btn, self.open_btn, self.project_box):
+        self.newest_btn.setEnabled(has_project and not busy and self._has_last_build)
+        for b in (self.sheets_pdf_btn, self.open_btn, self.new_btn, self.project_box):
             b.setEnabled(not busy)
         self.tabs.setEnabled(not busy)
+        self._update_edit_buttons()
+        if busy:
+            for b in (self.edit_btn, self.add_btn, self.remove_btn, self.up_btn, self.down_btn, self.settings_btn):
+                b.setEnabled(False)
         self.busy_panel.setVisible(busy)
         if busy:
             self.status_label.setText(what + "…")
@@ -594,6 +626,8 @@ class MainWindow(QMainWindow):
         r = recipe_mod.load(self.recipe_path)
         return r.output_path().parent
 
+    _has_last_build = False
+
     def _refresh_output(self) -> None:
         try:
             r = recipe_mod.load(self.recipe_path)
@@ -601,12 +635,16 @@ class MainWindow(QMainWindow):
             self.output_label.setText(f"(recipe error: {e})")
             self.next_label.setText("-")
             self.newest_label.setText("-")
+            self._has_last_build = False
+            self.newest_btn.setEnabled(False)
             return
         out = r.output_path()
         self.output_label.setText(str(out.parent) + ("" if out.parent.is_dir() else "   (created by the first build)"))
         self.next_label.setText(out.name)
         outs = r.existing_outputs()
         self.newest_label.setText(f"{outs[0].name}   ({_stamp(outs[0])})" if outs else "none yet")
+        self._has_last_build = bool(outs)
+        self.newest_btn.setEnabled(bool(outs) and self.task is None)
 
     def choose_output_folder(self, folder: str | Path | None = None) -> bool:
         """Point the project's builds at another folder; the choice is saved in its recipe."""
@@ -661,6 +699,144 @@ class MainWindow(QMainWindow):
             self.status_label.setText(str(e))
 
     # ----------------------------------------------------------------- results
+
+    # ----------------------------------------------------------------- recipe editing
+
+    dialog_runner = None  # tests replace this: fn(dialog) -> bool (accepted)
+
+    def _run_dialog(self, d: QDialog) -> bool:
+        if self.dialog_runner is not None:
+            return bool(self.dialog_runner(d))
+        return d.exec() == QDialog.DialogCode.Accepted
+
+    def _revit_ids(self) -> list[str | None]:
+        if self.plan is not None and PRIMARY in self.plan.docs:
+            return self.plan.docs[PRIMARY].info.ids()
+        return []
+
+    def _selected_source(self) -> int | None:
+        rows = self.inputs_table.selectionModel().selectedRows() if self.inputs_table.selectionModel() else []
+        return rows[0].row() if rows else None
+
+    def _update_edit_buttons(self) -> None:
+        ready = self.recipe_path is not None and self.task is None
+        row = self._selected_source()
+        n = self.inputs_table.rowCount()
+        self.edit_btn.setEnabled(ready and row is not None)
+        self.add_btn.setEnabled(ready)
+        self.settings_btn.setEnabled(ready)
+        self.remove_btn.setEnabled(ready and row is not None and row > 0)
+        self.up_btn.setEnabled(ready and row is not None and row > 1)
+        self.down_btn.setEnabled(ready and row is not None and 0 < row < n - 1)
+
+    def _saved(self, change: Callable[[], Recipe], what: str, select: int | None = None) -> bool:
+        """Run a recipe edit, then show the result and preview again."""
+        try:
+            change()
+        except DsetError as e:
+            self.log(f"ERROR: recipe not changed: {e}", "error")
+            self.status_label.setText(f"Recipe not changed: {e}")
+            return False
+        self.log(f"Recipe saved: {what}", "done")
+        self._show_inputs()
+        if select is not None and 0 <= select < self.inputs_table.rowCount():
+            self.inputs_table.selectRow(select)
+        self._refresh_output()
+        self.preview()
+        return True
+
+    def _load_for_edit(self) -> Recipe | None:
+        if self.recipe_path is None or self.task is not None:
+            return None
+        try:
+            return recipe_mod.load(self.recipe_path)
+        except DsetError as e:
+            self.log(f"ERROR: {e}", "error")
+            return None
+
+    def edit_source(self, row: int | None = None) -> bool:
+        """Edit row `row` of Input files (0 = the Revit export)."""
+        r = self._load_for_edit()
+        row = self._selected_source() if row is None else row
+        if r is None or row is None:
+            return False
+        index = None if row == 0 else row - 1
+        d = SourceDialog(r, index, self._revit_ids(), self)
+        if not self._run_dialog(d):
+            return False
+        if index is None:
+            return self._saved(lambda: recipe_edit.set_primary(r.path, d.source()), "Revit export", select=0)
+        name = d.name.text().strip()
+        return self._saved(lambda: recipe_edit.set_insert(r.path, index, name, d.source(), d.position()),
+                           name, select=row)
+
+    def add_source(self) -> bool:
+        r = self._load_for_edit()
+        if r is None:
+            return False
+        d = SourceDialog(r, -1, self._revit_ids(), self)
+        if not self._run_dialog(d):
+            return False
+        name = d.name.text().strip()
+        return self._saved(lambda: recipe_edit.set_insert(r.path, None, name, d.source(), d.position()),
+                           f"added {name}", select=len(r.inserts) + 1)
+
+    def remove_source(self) -> bool:
+        r = self._load_for_edit()
+        row = self._selected_source()
+        if r is None or not row:
+            return False
+        name = r.inserts[row - 1].name
+        if self.confirm is not None:
+            ok = self.confirm(name)
+        else:
+            from PySide6.QtWidgets import QMessageBox
+            ok = QMessageBox.question(self, "Remove consultant set",
+                                      f"Take {name} out of the recipe? Its PDF stays where it is.") \
+                == QMessageBox.StandardButton.Yes
+        if not ok:
+            return False
+        return self._saved(lambda: recipe_edit.remove_insert(r.path, row - 1), f"removed {name}")
+
+    confirm = None  # tests replace this: fn(name) -> bool
+
+    def move_source(self, delta: int) -> bool:
+        r = self._load_for_edit()
+        row = self._selected_source()
+        if r is None or not row:
+            return False
+        name = r.inserts[row - 1].name
+        return self._saved(lambda: recipe_edit.move_insert(r.path, row - 1, delta),
+                           f"moved {name} {'up' if delta < 0 else 'down'}", select=row + delta)
+
+    def edit_settings(self) -> bool:
+        r = self._load_for_edit()
+        if r is None:
+            return False
+        d = SettingsDialog(r, self)
+        if not self._run_dialog(d):
+            return False
+        return self._saved(lambda: recipe_edit.set_settings(r.path, *d.values()), "project settings")
+
+    def new_project(self, folder: str | Path | None = None) -> bool:
+        if self.task is not None:
+            return False
+        if folder is None:
+            start = str(self.recipe_path.parent.parent) if self.recipe_path else ""
+            folder = QFileDialog.getExistingDirectory(self, "New project: the folder with its PDFs", start)
+            if not folder:
+                return False
+        try:
+            path, notes = recipe_edit.new_project(folder)
+        except DsetError as e:
+            self.log(f"ERROR: {e}", "error")
+            self.status_label.setText(str(e))
+            return False
+        self.log(f"New project: wrote {path.name}", "job")
+        for n in notes:
+            self.log(f"   {n}", "warn" if n.startswith("not added") else None)
+        self.log("Check the Input files and the Page order; double-click a row to change it.")
+        return self.open_project(path.parent)
 
     def _show_inputs(self, p: Plan | None = None) -> None:
         """The source PDFs: from the recipe straight away (finding each file), then with page

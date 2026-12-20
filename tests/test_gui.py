@@ -359,3 +359,150 @@ def test_colours_can_be_transparent_in_css_order():
     assert style.qcolor("#4a3214").alpha() == 255
     with pytest.raises(ValueError, match="not a colour"):
         style.qcolor("HIGH#f99d1b")
+
+
+# --------------------------------------------------------------------------- editing the recipe
+
+
+def recipe_text(project: Path) -> str:
+    return (project / "123 MAIN ST.dset.yaml").read_text(encoding="utf-8")
+
+
+@needs_sample
+def test_edit_buttons_follow_the_selection(window, project):
+    window.open_project(project)
+    wait_idle(window)
+    assert not window.edit_btn.isEnabled() and window.add_btn.isEnabled()
+    window.inputs_table.selectRow(0)  # the Revit export: editable, not removable or movable
+    assert window.edit_btn.isEnabled() and not window.remove_btn.isEnabled()
+    window.inputs_table.selectRow(1)  # the only consultant: removable, not movable
+    assert window.remove_btn.isEnabled()
+    assert not window.up_btn.isEnabled() and not window.down_btn.isEnabled()
+
+
+@needs_sample
+def test_edit_a_consultant_set_in_the_dialog(window, project):
+    window.open_project(project)
+    wait_idle(window)
+    sub = project / "Consultants"
+    sub.mkdir()
+    shutil.move(project / "Smith (Structural).pdf", sub / "2026.12.15 Smith (Structural).pdf")
+
+    def fill(d):
+        assert d.name.text() == "Structural"
+        assert d.kind.currentData() == "after" and d.value.currentText() == "A*"
+        assert "A*" in [d.value.itemText(i) for i in range(d.value.count())]  # from the Revit export
+        assert "No match yet" in d.match.text()
+        d._choose_file(str(sub / "2026.12.15 Smith (Structural).pdf"))
+        assert d.pattern.text() == "*Structural*.pdf"
+        assert "Uses</span> 2026.12.15 Smith (Structural).pdf" in d.match.text()
+        d.kind.setCurrentIndex(d.kind.findData("before"))
+        d.value.setCurrentText("A1.0")
+        return True
+
+    window.dialog_runner = fill
+    assert window.edit_source(1)
+    t = recipe_text(project)
+    assert '  - name: Structural\n    file: "Consultants/*Structural*.pdf"\n    position: { before: "A1.0" }' in t
+    wait_idle(window)
+    assert window.plan is not None
+    assert "before A1.0" in window.inputs_table.item(1, 3).text()
+    assert "Consultants" in window.inputs_table.item(1, 2).text()
+    assert "Recipe saved: Structural" in window.log_view.toPlainText()
+
+
+@needs_sample
+def test_add_move_and_remove_consultants(window, project):
+    window.open_project(project)
+    wait_idle(window)
+    pymupdf.open(project / "Smith (Structural).pdf").save(project / "Jones Civil Plans.pdf")
+
+    def add(d):
+        assert d.windowTitle() == "Add consultant set"
+        d._choose_file(str(project / "Jones Civil Plans.pdf"))
+        assert d.name.text() == "Civil" and d.pattern.text() == "*Civil*.pdf"
+        d.kind.setCurrentIndex(d.kind.findData("after"))
+        d.value.setCurrentText("A0.0")
+        return True
+
+    window.dialog_runner = add
+    assert window.add_source()
+    wait_idle(window)
+    assert [window.inputs_table.item(i, 0).text() for i in range(3)] == ["Revit export", "Structural", "Civil"]
+    assert window.inputs_table.selectionModel().selectedRows()[0].row() == 2
+    assert window.move_source(-1)
+    wait_idle(window)
+    assert [window.inputs_table.item(i, 0).text() for i in range(3)] == ["Revit export", "Civil", "Structural"]
+    window.confirm = lambda name: name == "Structural"
+    window.inputs_table.selectRow(2)
+    assert window.remove_source()
+    wait_idle(window)
+    assert window.inputs_table.rowCount() == 2
+    assert "Structural" not in recipe_text(project)
+
+
+@needs_sample
+def test_dialog_refuses_incomplete_values(window, project):
+    window.open_project(project)
+    wait_idle(window)
+    before = recipe_text(project)
+
+    def blank(d):
+        d.name.setText("")
+        d.accept()
+        assert "Give the consultant set a name" in d.error.text() and not d.result()
+        return False
+
+    window.dialog_runner = blank
+    assert not window.add_source()
+    assert recipe_text(project) == before
+
+
+@needs_sample
+def test_project_settings(window, project):
+    window.open_project(project)
+    wait_idle(window)
+
+    def fill(d):
+        assert d.address.text() == "123 MAIN ST"
+        d.output_name.setText("{address} PERMIT SET.pdf")
+        d.bookmarks.setCurrentIndex(d.bookmarks.findData("grouped"))
+        return True
+
+    window.dialog_runner = fill
+    assert window.edit_settings()
+    wait_idle(window)
+    t = recipe_text(project)
+    assert 'output: "pdf_out/{address} PERMIT SET.pdf"' in t and "bookmarks: grouped" in t
+    assert window.plan.output.name == "123 MAIN ST PERMIT SET.pdf"
+
+
+@needs_sample
+def test_new_project_from_a_folder(window, tmp_path):
+    folder = tmp_path / "9 Elm St" / "Drawing Set"
+    folder.mkdir(parents=True)
+    shutil.copy(SAMPLE, folder / "2026_1220_9 ELM ST.pdf")
+    doc = pymupdf.open()
+    doc.new_page(width=2592, height=1728)
+    doc.save(folder / "Elm (Struc) signed.pdf")
+    assert window.new_project(folder)
+    wait_idle(window)
+    assert (folder / "9 ELM ST.dset.yaml").is_file()
+    assert [window.inputs_table.item(i, 0).text() for i in range(2)] == ["Revit export", "Structural"]
+    log = window.log_view.toPlainText()
+    assert "New project: wrote 9 ELM ST.dset.yaml" in log and "Structural: Elm (Struc) signed.pdf" in log
+    assert window.plan is not None and window.plan.output.name.endswith("9 ELM ST - COMBINED.pdf")
+    assert not window.new_project(folder)  # already has a recipe
+
+
+@needs_sample
+def test_open_last_build_only_when_there_is_one(window, project):
+    window.open_project(project)
+    wait_idle(window)
+    assert window.newest_btn.text() == "Open last build" and window.newest_btn.objectName() == "accent"
+    assert not window.newest_btn.isEnabled() and window.newest_label.text() == "none yet"
+    window.build()
+    wait_idle(window)
+    assert window.newest_btn.isEnabled()
+    window.open_newest()
+    assert window.opened and window.opened[-1].suffix == ".pdf"

@@ -53,7 +53,24 @@ folder, where it goes in the set, and (after a preview) its page count and where
 A file the pattern can't find shows as missing. **Check output** compares the cover's Revit sheet index with
 the PDF bookmarks. The log at the bottom times each step of a preview or build. The **Sheets** buttons check the newest build, the Revit
 export, or any other PDF (dropping a PDF on the window does the same). Notes and warnings appear in the log at
-the bottom. Shortcuts: F5 preview, Ctrl+B build, Ctrl+O open.
+the bottom. Shortcuts: F5 preview, Ctrl+B build, Ctrl+O open, Ctrl+N new project.
+
+**Editing the recipe.** Double-click a row in Input files (or select it and click **Edit…**) to change that
+source: its folder (**Choose…**), its file pattern (**From a file…** picks a PDF and fills in a pattern that
+also matches its later revisions, e.g. `*Civil*.pdf`), which match wins, pages, sheets to leave out, where its
+sheet numbers come from and, for consultant sets, its placement (after / before / replace a Revit sheet or
+pattern like `A*`, after a page number, start or end; the list offers the Revit export's sheet numbers). The
+dialog shows which file the pattern finds as you type. **Add consultant…**, **Remove**, **Move up/down** and
+**Project settings…** (address, output file name, bookmarks, page labels) do the rest. Every save keeps the
+recipe's comments and layout, is checked by reading the recipe back (a bad edit is undone), and runs a
+new preview.
+
+**New project…** starts a project in a folder of PDFs: it writes `<ADDRESS>.dset.yaml` (address from the
+folder name, or its parent's when the folder is `Drawing Set`), picks the Revit export (named after the
+project, with Revit page labels), and adds the consultant sets it recognises from file names (Civil, Struc,
+T24, Survey, …) or, failing that, from their sheet numbers (mostly S-sheets → Structural). Default placements
+never remove pages: if Revit already has copies of a consultant's sheets the log says so and suggests
+**Replace**. It also writes `Build.cmd` and `Sheets.cmd` if missing. Everything is listed in the log.
 
 ## Commands
 
