@@ -51,9 +51,10 @@ part is kept; comments are untouched); **Open** shows it in Explorer.
 **Input files** lists every source PDF as soon as a project opens: the file the recipe's pattern picks, its
 folder, where it goes in the set, and (after a preview) its page count and where its sheet numbers come from.
 A file the pattern can't find shows as missing. **Check output** compares the cover's Revit sheet index with
-the PDF bookmarks. The log at the bottom times each step of a preview or build. The **Sheets** buttons check the newest build, the Revit
-export, or any other PDF (dropping a PDF on the window does the same). Notes and warnings appear in the log at
-the bottom. Shortcuts: F5 preview, Ctrl+B build, Ctrl+O open, Ctrl+N new project.
+the PDF bookmarks. The log at the bottom times each step of a preview or build. To check again, pick the last build, the Revit
+export or another PDF in the list at the top of **Check output** and click **Check** (Ctrl+K); the Output panel's
+**Check** checks the last build, and dropping a PDF on the window checks it. Notes and warnings appear in the log at
+the bottom. Shortcuts: F5 preview, Ctrl+B build, Ctrl+K check, Ctrl+O open, Ctrl+N new project.
 
 **Editing the recipe.** Double-click a row in Input files (or select it and click **Edit…**) to change that
 source: its folder (**Choose…**), its file pattern (**From a file…** picks a PDF and fills in a pattern that
@@ -61,7 +62,7 @@ also matches its later revisions, e.g. `*Civil*.pdf`), which match wins, pages, 
 sheet numbers come from and, for consultant sets, its placement (after / before / replace a Revit sheet or
 pattern like `A*`, after a page number, start or end; the list offers the Revit export's sheet numbers). The
 dialog shows which file the pattern finds as you type. **Add consultant…**, **Remove**, **Move up/down** and
-**Project settings…** (project name, address, output file name, bookmarks, page labels) do the rest. Every save keeps the
+**Project settings…** (recipe file location, project name, address, output file name, bookmarks, page labels) do the rest. Every save keeps the
 recipe's comments and layout, is checked by reading the recipe back (a bad edit is undone), and runs a
 new preview.
 

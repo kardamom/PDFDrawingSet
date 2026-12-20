@@ -157,6 +157,47 @@ def test_project_name(project):
     assert r.name == "123 Main St"  # no name or address: the project folder, not "Drawing Set"
 
 
+def _resolved(r):
+    """Where each source pattern and the output folder point, as absolute paths."""
+    folders = [ed.split_file(r.primary.file, r.base)] + [ed.split_file(i.source.file, r.base) for i in r.inserts]
+    return [(f.resolve(), n) for f, n in folders], r.output_path().parent.resolve()
+
+
+def test_move_recipe_keeps_every_path_pointing_at_the_same_place(project):
+    before = _resolved(recipe.load(project))
+    target = project / "SHEET BUILD" / "Drawing Set" / "Smith.dset.yaml"
+    r, notes = ed.move_recipe(project, target)
+    assert r.path == target and target.is_file()
+    assert not (project / "123 MAIN ST.dset.yaml").exists()
+    assert _resolved(r) == before
+    t = target.read_text(encoding="utf-8")
+    assert 'file: "../../*123 MAIN ST.pdf"' in t and 'file: "../../*(Civil).pdf"' in t
+    assert 'output: "../../pdf_out/' in t
+    assert "# the Revit export" in t and "# Revit has image copies" in t  # comments survive
+    assert (target.parent / "Build.cmd").is_file()
+    assert any(n.startswith("Recipe moved from") for n in notes)
+
+    # And back up again, by naming only the folder: the file keeps its name.
+    r, _ = ed.move_recipe(target, project)
+    assert r.path == project / "Smith.dset.yaml"
+    assert _resolved(r) == before
+    assert 'file: "*123 MAIN ST.pdf"' in r.path.read_text(encoding="utf-8")
+
+
+def test_move_recipe_refuses_a_folder_with_a_recipe_or_a_bad_name(project, tmp_path):
+    other = tmp_path / "Other"
+    other.mkdir()
+    (other / "OTHER.dset.yaml").write_text(RECIPE, encoding="utf-8")
+    with pytest.raises(DsetError, match="already has a recipe"):
+        ed.move_recipe(project, other / "X.dset.yaml")
+    with pytest.raises(DsetError, match="must end in .dset.yaml"):
+        ed.move_recipe(project, tmp_path / "x.yaml")
+    assert (project / "123 MAIN ST.dset.yaml").is_file()
+    # Renaming in place works too.
+    r, _ = ed.move_recipe(project, project / "SMITH.dset.yaml")
+    assert r.path.name == "SMITH.dset.yaml" and len(list(project.glob("*.dset.yaml"))) == 1
+
+
 # --------------------------------------------------------------------------- locations and patterns
 
 

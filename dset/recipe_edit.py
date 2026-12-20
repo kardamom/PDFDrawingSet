@@ -64,6 +64,11 @@ def _keep_untouched(original: str, new: str) -> str:
 def _edit(path: str | Path, change) -> Recipe:
     """Load the recipe as a document, let `change(doc)` modify it, write it back, reload it."""
     rp = recipe.find(path)
+    return recipe._rewrite(rp, _edited_text(rp, change))
+
+
+def _edited_text(rp: Path, change) -> str:
+    """The recipe's text after `change(doc)`, untouched lines kept byte for byte."""
     raw = rp.read_bytes().decode("utf-8")
     nl = "\r\n" if "\r\n" in raw else "\n"
     text = raw.replace("\r\n", "\n")
@@ -76,7 +81,7 @@ def _edit(path: str | Path, change) -> Recipe:
     change(doc)
     buf = io.StringIO()
     y.dump(doc, buf)
-    return recipe._rewrite(rp, _keep_untouched(text, buf.getvalue()).replace("\n", nl))
+    return _keep_untouched(text, buf.getvalue()).replace("\n", nl)
 
 
 def _set(m: CommentedMap, key: str, value, before: str | None = None) -> None:
@@ -233,6 +238,81 @@ def set_settings(path: str | Path, name: str, address: str, output_name: str, bo
             if key in opts or value != getattr(defaults, key):
                 opts[key] = value
     return _edit(path, change)
+
+
+def _rebase(folder: str, old_base: Path, new_base: Path) -> str:
+    """A recipe folder (relative to old_base, or absolute) as seen from new_base: still relative
+    where it was (as ../.. if need be), unless it is on another drive."""
+    if not folder or folder == ".":
+        folder = "."
+    if Path(folder).is_absolute():
+        return folder
+    target = (old_base / folder).resolve()
+    try:
+        rel = Path(os.path.relpath(target, new_base.resolve())).as_posix()
+    except ValueError:  # another drive
+        return target.as_posix()
+    return "" if rel == "." else rel
+
+
+def _rebase_file(file: str, old_base: Path, new_base: Path) -> str:
+    p = PurePosixPath(file.replace("\\", "/"))
+    folder = _rebase(str(p.parent), old_base, new_base)
+    return f"{folder}/{p.name}" if folder else p.name
+
+
+def move_recipe(path: str | Path, new_path: str | Path) -> tuple[Recipe, list[str]]:
+    """Move the recipe to `new_path` (a .dset.yaml file, or a folder to keep its name in),
+    rewriting its relative paths so the Revit export, the consultant sets and the output still
+    point at the same places. Returns the moved recipe and notes for the log."""
+    rp = recipe.find(path)
+    new = Path(new_path)
+    if new.is_dir() or not new.name.lower().endswith(".dset.yaml"):
+        if new.suffix and not new.is_dir():
+            raise DsetError(f"a recipe's file name must end in .dset.yaml, not {new.name}")
+        new = new / rp.name
+    new = new.absolute()
+    if os.path.normcase(str(new)) == os.path.normcase(str(rp.absolute())):
+        return recipe.load(rp), []
+    if new.exists() and not new.samefile(rp):
+        raise DsetError(f"{new} already exists")
+    others = [q for q in new.parent.glob("*.dset.yaml") if not q.samefile(rp)] if new.parent.is_dir() else []
+    if others:
+        raise DsetError(f"{new.parent} already has a recipe ({others[0].name}); one project per folder")
+
+    old_base, new_base = rp.parent, new.parent
+    r = recipe.load(rp)
+
+    def change(doc):
+        prim = doc.get("primary")
+        if isinstance(prim, CommentedMap) and prim.get("file"):
+            prim["file"] = DQ(_rebase_file(str(prim["file"]), old_base, new_base))
+        for ins in doc.get("inserts") or []:
+            if isinstance(ins, CommentedMap) and ins.get("file"):
+                ins["file"] = DQ(_rebase_file(str(ins["file"]), old_base, new_base))
+        parts = re.split(r"[\\/]", r.output)
+        folder = "/".join(parts[:-1]).replace("{{", "{").replace("}}", "}")
+        folder = _rebase(folder, old_base, new_base).replace("{", "{{").replace("}", "}}")
+        _set(doc, "output", DQ(f"{folder}/{parts[-1]}" if folder else parts[-1]), "primary")
+
+    text = _edited_text(rp, change)
+    new_base.mkdir(parents=True, exist_ok=True)
+    new.write_bytes(text.encode("utf-8"))
+    try:
+        moved = recipe.load(new)
+    except DsetError:
+        new.unlink()
+        raise
+    rp.unlink()
+    notes = [f"Recipe moved from {rp} to {new}; its paths now start from {new_base}"]
+    written = _write_cmds(new_base)
+    if written:
+        notes.append(f"wrote {' and '.join(written)} beside it")
+    left = [n for n in ("Build.cmd", "Sheets.cmd") if (old_base / n).is_file()]
+    if left and not list(old_base.glob("*.dset.yaml")):
+        notes.append(f"{' and '.join(left)} in {old_base} no longer have a recipe beside them; "
+                     f"delete them, or use the copies in {new_base}")
+    return moved, notes
 
 
 # --------------------------------------------------------------------------- new projects

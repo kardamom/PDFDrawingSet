@@ -35,9 +35,9 @@ REVIT_EXPORT_COLOUR = None    # the core set; None = no colour, or a "#rrggbb" s
 # Matched to the insert's `name:` in the recipe, ignoring case. A name that isn't listed exactly
 # uses the first entry whose name it contains ("Civil Plans" -> Civil). Add consultants freely.
 CONSULTANT_COLOURS = {
-    "Civil":       "#ae522430",   
-    "Structural":  "#006eb830",  
-    "Title 24":    "#00978d30",   
+    "Civil":       "#ae522450",   
+    "Structural":  "#006eb850",  
+    "Title 24":    "#00978d50",   
     "Survey":      "#45243f",   # plum
     "Landscape":   "#1f4240",   # teal
     "Mechanical":  "#4a2a1f",   # rust

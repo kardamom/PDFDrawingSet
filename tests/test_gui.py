@@ -97,12 +97,13 @@ def test_folder_without_recipe_is_refused(window, tmp_path):
     assert "expected one *.dset.yaml recipe" in log_text(window)
     assert window.recipe_path is None
     assert not window.build_btn.isEnabled()
-    assert window.sheets_pdf_btn.isEnabled()
+    # Another PDF can still be checked without a project.
+    assert window.check_target.currentData() == "pdf" and window.check_btn.isEnabled()
 
 
 def test_buttons_start_disabled_until_a_project_is_open(window):
-    for b in (window.preview_btn, window.build_btn, window.sheets_build_btn, window.sheets_master_btn,
-              window.output_choose_btn, window.output_open_btn, window.newest_btn):
+    for b in (window.preview_btn, window.build_btn, window.output_choose_btn, window.output_open_btn,
+              window.newest_btn, window.check_last_btn):
         assert not b.isEnabled()
 
 
@@ -142,13 +143,18 @@ def test_open_runs_preview_and_colours_inserts(window, project):
     assert column(window.inputs_table, 1) == ["123 MAIN ST.pdf", "Smith (Structural).pdf"]
     assert window.windowTitle().startswith("123 MAIN ST — Drawing Set Builder")
     assert window.recent() == [str(project)]
-    assert window.project_box.itemText(0).startswith("123 MAIN ST")
+    assert window.project_box.itemText(0) == f"123 MAIN ST    —    {project / '123 MAIN ST.dset.yaml'}"
 
 
 @needs_sample
-def test_sheets_of_newest_build_before_any_build(window, project):
+def test_check_list_before_any_build(window, project):
     window.open_project(project)
     wait_idle(window)
+    choices = [window.check_target.itemText(i) for i in range(window.check_target.count())]
+    assert choices == ["Last build  —  none yet", "Revit export  —  123 MAIN ST.pdf", "Another PDF…"]
+    assert not window.check_target.model().item(0).isEnabled()
+    assert window.check_target.currentData() == "revit"  # the last build can't be chosen yet
+    assert not window.check_last_btn.isEnabled()
     window.check_sheets(master=False)
     wait_idle(window)
     assert "nothing built yet" in log_text(window)
@@ -181,8 +187,12 @@ def test_build_writes_output_and_checks_its_sheets(window, project):
     hidden = [t.isRowHidden(i) for i in range(t.rowCount())]
     assert hidden == [not r.problem for r in rep.rows]
 
-    # The newest build and a renamed copy can be checked again.
-    window.check_sheets(master=False)
+    # The Check list now offers the build; Check (and the Output panel's Check) check it again.
+    assert window.check_target.currentData() == "build"
+    assert window.check_target.currentText() == f"Last build  —  {outs[0].name}"
+    assert window.check_last_btn.isEnabled()
+    window.report = None
+    window.run_check()
     wait_idle(window)
     assert window.report.path == outs[0]
     renamed = shutil.copy(outs[0], project / "pdf_out" / "renamed_v2.pdf")
@@ -198,7 +208,8 @@ def test_build_writes_output_and_checks_its_sheets(window, project):
 def test_sheets_of_revit_export(window, project):
     window.open_project(project)
     wait_idle(window)
-    window.check_sheets(master=True)
+    window.check_target.setCurrentIndex(window.check_target.findData("revit"))
+    window.run_check()
     wait_idle(window)
     assert window.report.path.name == "123 MAIN ST.pdf"
     assert window.sheets_table.rowCount() >= 23
@@ -487,6 +498,22 @@ def test_project_settings(window, project):
     assert "name: Smith Residence" in recipe_text(project)
     assert window.windowTitle().startswith("Smith Residence — Drawing Set Builder")
     assert window.project_box.itemText(0).startswith("Smith Residence    —    ")
+
+    # Moving the recipe: the window follows it, and the old folder leaves the recent list.
+    target = project / "Sheets" / "Smith.dset.yaml"
+
+    def move(d):
+        assert d.recipe_file.text() == str(project / "123 MAIN ST.dset.yaml")
+        d.recipe_file.setText(str(target))
+        return True
+
+    window.dialog_runner = move
+    assert window.edit_settings()
+    wait_idle(window)
+    assert window.recipe_path == target and target.is_file()
+    assert window.recent() == [str(target.parent)]
+    assert window.plan is not None and window.plan.docs  # the preview still finds every PDF
+    assert "Recipe moved from" in log_text(window)
 
 
 @needs_sample

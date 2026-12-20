@@ -38,7 +38,7 @@ from .editor import SettingsDialog, SourceDialog
 MAX_RECENT = 10
 INK = QColor(style.TEXT)  # text on tinted rows
 PROBLEM = style.qcolor(style.PROBLEM)
-NOT_CHECKED = ("Nothing checked yet. Build the set, or use one of the Sheets buttons, to compare the "
+NOT_CHECKED = ("Nothing checked yet. Build the set, or choose a PDF above and click Check, to compare the "
                "cover's Revit sheet index with the PDF bookmarks.")
 
 
@@ -263,19 +263,7 @@ class MainWindow(QMainWindow):
         self.open_after = QCheckBox("Open when built")
         self.open_after.setChecked(self.settings.value("open_after", False, type=bool))
         self.open_after.toggled.connect(lambda on: self.settings.setValue("open_after", on))
-        self.sheets_build_btn = QPushButton("Sheets: newest build")
-        self.sheets_build_btn.setToolTip("Compare the Revit sheet index with the PDF bookmarks of the newest build")
-        self.sheets_build_btn.clicked.connect(lambda: self.check_sheets(master=False))
-        self.sheets_master_btn = QPushButton("Sheets: Revit export")
-        self.sheets_master_btn.setToolTip("Compare the Revit sheet index with the bookmarks of the Revit export")
-        self.sheets_master_btn.clicked.connect(lambda: self.check_sheets(master=True))
-        self.sheets_pdf_btn = QPushButton("Sheets: other PDF…")
-        self.sheets_pdf_btn.setToolTip("Check any PDF, e.g. a build you renamed (or drop a PDF on the window)")
-        self.sheets_pdf_btn.clicked.connect(lambda: self.check_pdf())
         for w in (self.preview_btn, self.build_btn, self.open_after):
-            acts.addWidget(w)
-        acts.addSpacing(24)
-        for w in (self.sheets_build_btn, self.sheets_master_btn, self.sheets_pdf_btn):
             acts.addWidget(w)
         acts.addStretch(1)
         v.addLayout(acts)
@@ -350,7 +338,11 @@ class MainWindow(QMainWindow):
         self.newest_btn.setObjectName("accent")
         self.newest_btn.setToolTip("Open the most recent build in your PDF viewer")
         self.newest_btn.clicked.connect(self.open_newest)
-        og.addWidget(self.newest_btn, 2, 2, 1, 2)
+        og.addWidget(self.newest_btn, 2, 2)
+        self.check_last_btn = QPushButton("Check")
+        self.check_last_btn.setToolTip("Compare the last build's PDF bookmarks with the Revit sheet index")
+        self.check_last_btn.clicked.connect(lambda: self.check_sheets(master=False))
+        og.addWidget(self.check_last_btn, 2, 3)
         v.addWidget(output)
 
         self.busy_panel = QFrame()
@@ -385,6 +377,22 @@ class MainWindow(QMainWindow):
         check_tab = QWidget()
         sv = QVBoxLayout(check_tab)
         sv.setContentsMargins(6, 6, 6, 6)
+        bar = QHBoxLayout()
+        bar.addWidget(_label("Check", "muted"))
+        self.check_target = QComboBox()
+        self.check_target.setItemDelegate(QStyledItemDelegate(self.check_target))
+        for data in ("build", "revit", "pdf"):
+            self.check_target.addItem("", data)
+        self.check_target.setMinimumWidth(420)
+        self.check_target.currentIndexChanged.connect(lambda _i: self._update_check_button())
+        self.check_target.activated.connect(lambda _i: setattr(self, "_check_auto", False))  # the user chose
+        bar.addWidget(self.check_target, 1)
+        self.check_btn = QPushButton("Check")
+        self.check_btn.setToolTip("Compare the chosen PDF's bookmarks with the cover's Revit sheet index (Ctrl+K). "
+                                  "Dropping a PDF on the window checks it too.")
+        self.check_btn.clicked.connect(self.run_check)
+        bar.addWidget(self.check_btn)
+        sv.addLayout(bar)
         top = QHBoxLayout()
         self.report_label = QLabel(NOT_CHECKED)
         self.report_label.setWordWrap(True)
@@ -417,6 +425,7 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+B"), self, self.build)
         QShortcut(QKeySequence("Ctrl+O"), self, lambda: self.choose_project())
         QShortcut(QKeySequence("Ctrl+N"), self, lambda: self.new_project())
+        QShortcut(QKeySequence("Ctrl+K"), self, self.run_check)
 
     # ----------------------------------------------------------------- log
 
@@ -457,14 +466,15 @@ class MainWindow(QMainWindow):
 
     def _set_busy(self, busy: bool, what: str = "") -> None:
         has_project = self.recipe_path is not None
-        for b in (self.preview_btn, self.build_btn, self.sheets_build_btn, self.sheets_master_btn,
-                  self.output_choose_btn, self.output_open_btn):
+        for b in (self.preview_btn, self.build_btn, self.output_choose_btn, self.output_open_btn):
             b.setEnabled(has_project and not busy)
-        self.newest_btn.setEnabled(has_project and not busy and self._has_last_build)
-        for b in (self.sheets_pdf_btn, self.open_btn, self.new_btn, self.project_box):
+        for b in (self.newest_btn, self.check_last_btn):
+            b.setEnabled(has_project and not busy and self._has_last_build)
+        for b in (self.open_btn, self.new_btn, self.project_box):
             b.setEnabled(not busy)
         self.tabs.setEnabled(not busy)
         self._update_edit_buttons()
+        self._refresh_check_choices()
         if busy:
             for b in (self.edit_btn, self.add_btn, self.remove_btn, self.up_btn, self.down_btn, self.settings_btn):
                 b.setEnabled(False)
@@ -536,6 +546,10 @@ class MainWindow(QMainWindow):
             v = [v]
         return [p for p in (v or []) if Path(p).is_dir()]
 
+    def _forget(self, folder: Path) -> None:
+        key = os.path.normcase(str(folder))
+        self.settings.setValue("recent", [p for p in self.recent() if os.path.normcase(p) != key])
+
     def _remember(self, folder: Path) -> None:
         key = os.path.normcase(str(folder))
         rest = [p for p in self.recent() if os.path.normcase(p) != key]
@@ -549,10 +563,11 @@ class MainWindow(QMainWindow):
             self.project_box.addItem("Choose a project…", None)
         for folder in self.recent():
             try:
-                name = project_name(recipe_mod.find(folder))
-            except Exception:
-                name = recipe_edit.project_folder_name(Path(folder))
-            self.project_box.addItem(f"{name}    —    {folder}", folder)
+                rp = recipe_mod.find(folder)
+                name, where = project_name(rp), str(rp)
+            except Exception:  # no single recipe there any more: show the folder
+                name, where = recipe_edit.project_folder_name(Path(folder)), folder
+            self.project_box.addItem(f"{name}    —    {where}", folder)
         self.project_box.setCurrentIndex(0)  # the current project is always first once one is open
         self.project_box.blockSignals(False)
 
@@ -583,6 +598,8 @@ class MainWindow(QMainWindow):
             self.status_label.setText(str(e))
             return False
         self.recipe_path = rp
+        self._revit_file = None
+        self._check_auto = True
         self._remember(rp.parent)
         self._show_title()
         self.pages_table.setRowCount(0)
@@ -607,8 +624,52 @@ class MainWindow(QMainWindow):
             self._start(f"Building {project_name(self.recipe_path)}", do_build, self.recipe_path,
                         then=self._built)
 
+    def run_check(self) -> None:
+        """Check what the Check output tab's list has chosen."""
+        if self.task is not None or not self.check_btn.isEnabled():
+            return
+        choice = self.check_target.currentData()
+        if choice == "pdf":
+            self.check_pdf()
+        else:
+            self.check_sheets(master=choice == "revit")
+
+    def _check_choice(self, data: str) -> None:
+        i = self.check_target.findData(data)
+        if self._check_item(i).isEnabled():
+            self.check_target.setCurrentIndex(i)
+
+    def _check_item(self, i: int):
+        return self.check_target.model().item(i)
+
+    def _refresh_check_choices(self) -> None:
+        """Name the files the Check list would check: the last build and the Revit export."""
+        has_project = self.recipe_path is not None
+        last = self._last_build_name if has_project else None
+        revit = self._revit_file if has_project else None
+        texts = {
+            "build": f"Last build  —  {last}" if last else "Last build  —  none yet",
+            "revit": f"Revit export  —  {revit}" if revit else "Revit export  —  not found",
+            "pdf": "Another PDF…",
+        }
+        for i in range(self.check_target.count()):
+            data = self.check_target.itemData(i)
+            self.check_target.setItemText(i, texts[data])
+            self._check_item(i).setEnabled({"build": bool(last), "revit": bool(revit), "pdf": True}[data])
+        if self._check_auto or not self._check_item(self.check_target.currentIndex()).isEnabled():
+            # Until the user picks one: the last build, else the Revit export, else another PDF.
+            best = next(d for d in ("build", "revit", "pdf")
+                        if self._check_item(self.check_target.findData(d)).isEnabled())
+            self.check_target.setCurrentIndex(self.check_target.findData(best))
+        self._update_check_button()
+
+    def _update_check_button(self) -> None:
+        i = self.check_target.currentIndex()
+        self.check_btn.setEnabled(self.task is None and i >= 0 and self._check_item(i).isEnabled())
+
     def check_sheets(self, master: bool = False) -> None:
         if self.recipe_path is not None:
+            self._check_choice("revit" if master else "build")
             what = "Revit export" if master else "newest build"
             self._start(f"Checking the {what}", do_sheets, self.recipe_path, master,
                         then=self._show_report)
@@ -633,6 +694,9 @@ class MainWindow(QMainWindow):
         return r.output_path().parent
 
     _has_last_build = False
+    _last_build_name: str | None = None
+    _check_auto = True  # the Check list follows the best choice until the user picks one
+    _revit_file: str | None = None
 
     def _refresh_output(self) -> None:
         try:
@@ -642,7 +706,10 @@ class MainWindow(QMainWindow):
             self.next_label.setText("-")
             self.newest_label.setText("-")
             self._has_last_build = False
+            self._last_build_name = None
             self.newest_btn.setEnabled(False)
+            self.check_last_btn.setEnabled(False)
+            self._refresh_check_choices()
             return
         out = r.output_path()
         self.output_label.setText(str(out.parent) + ("" if out.parent.is_dir() else "   (created by the first build)"))
@@ -650,7 +717,10 @@ class MainWindow(QMainWindow):
         outs = r.existing_outputs()
         self.newest_label.setText(f"{outs[0].name}   ({_stamp(outs[0])})" if outs else "none yet")
         self._has_last_build = bool(outs)
+        self._last_build_name = outs[0].name if outs else None
         self.newest_btn.setEnabled(bool(outs) and self.task is None)
+        self.check_last_btn.setEnabled(bool(outs) and self.task is None)
+        self._refresh_check_choices()
 
     def choose_output_folder(self, folder: str | Path | None = None) -> bool:
         """Point the project's builds at another folder; the choice is saved in its recipe."""
@@ -824,7 +894,21 @@ class MainWindow(QMainWindow):
         d = SettingsDialog(r, self)
         if not self._run_dialog(d):
             return False
-        return self._saved(lambda: recipe_edit.set_settings(r.path, *d.values()), "project settings")
+        target = d.recipe_file.text().strip().strip('"')
+
+        def change():
+            path = r.path
+            if target and os.path.normcase(os.path.abspath(target)) != os.path.normcase(str(r.path.absolute())):
+                moved, notes = recipe_edit.move_recipe(r.path, target)
+                path = moved.path
+                self._forget(r.path.parent)
+                self.recipe_path = path
+                self._remember(path.parent)
+                for n in notes:
+                    self.log(n)
+            return recipe_edit.set_settings(path, *d.values())
+
+        return self._saved(change, "project settings")
 
     def new_project(self, folder: str | Path | None = None) -> bool:
         if self.task is not None:
@@ -870,6 +954,8 @@ class MainWindow(QMainWindow):
                     path, _ = sources.resolve(src.file, r.base, src.pick, outputs, label)
                 except DsetError:
                     problem = f"missing: nothing matches {src.file}"
+            if name == PRIMARY:
+                self._revit_file = path.name if path is not None else None
             cells = [_item(label, tints.get(name), bold=True)]
             if path is not None:
                 folder = "project folder" if path.parent == r.base else str(path.parent)
@@ -892,6 +978,7 @@ class MainWindow(QMainWindow):
                 t.setItem(row, col, it)
         _fit_columns(t)
         self._fit_inputs_height()
+        self._refresh_check_choices()
         t.setVisible(True)
         self.inputs_hint.setVisible(False)
 
@@ -941,6 +1028,7 @@ class MainWindow(QMainWindow):
         msg = f"Built {b.path.name}  ({len(b.plan.entries)} pages, {size_mb:.1f} MB, {b.seconds:.1f} s)"
         self.log(msg, "done")
         self._refresh_output()
+        self._check_choice("build")
         if b.report is not None:
             self._show_report(b.report)
         elif b.report_error:
