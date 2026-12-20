@@ -114,9 +114,8 @@ class Task(QThread):
 
 
 def project_name(recipe_path: Path) -> str:
-    """'123 MAIN ST' for '…/123 MAIN ST.dset.yaml'."""
-    name = recipe_path.name
-    return name[: -len(".dset.yaml")] if name.lower().endswith(".dset.yaml") else recipe_path.stem
+    """The project's folder name: '123 Main St' for '…/123 Main St/Drawing Set/123 MAIN ST.dset.yaml'."""
+    return recipe_edit.project_folder_name(recipe_path.parent)
 
 
 placement = recipe_mod.placement_words  # an insert's position in words
@@ -546,10 +545,7 @@ class MainWindow(QMainWindow):
         if self.recipe_path is None:
             self.project_box.addItem("Choose a project…", None)
         for folder in self.recent():
-            try:
-                name = project_name(recipe_mod.find(folder))
-            except DsetError:
-                name = Path(folder).name
+            name = recipe_edit.project_folder_name(Path(folder))
             self.project_box.addItem(f"{name}    —    {folder}", folder)
         self.project_box.setCurrentIndex(0)  # the current project is always first once one is open
         self.project_box.blockSignals(False)

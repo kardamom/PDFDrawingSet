@@ -342,12 +342,18 @@ def default_position(kind: str, ids: list[str]) -> Anchor:
     return Anchor("end")
 
 
-def project_address(folder: Path) -> str:
-    """'123 MAIN ST' for …/123 Main St/Drawing Set (or …/123 Main St)."""
+def project_folder_name(folder: Path) -> str:
+    """'123 Main St' for …/123 Main St/Drawing Set (or …/123 Main St): the project's own folder."""
+    folder = Path(folder)
     name = folder.name
     if name.casefold() in ("drawing set", "drawings", "pdf", "pdfs") and folder.parent.name:
         name = folder.parent.name
-    return name.upper()
+    return name
+
+
+def project_address(folder: Path) -> str:
+    """'123 MAIN ST' for …/123 Main St/Drawing Set (or …/123 Main St)."""
+    return project_folder_name(folder).upper()
 
 
 def _yaml_text(s: str) -> str:
