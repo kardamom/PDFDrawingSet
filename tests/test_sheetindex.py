@@ -72,7 +72,7 @@ def test_no_index(tmp_path):
 
 
 def make_split_set(path: Path, bookmarks: list[tuple[str, int]]) -> Path:
-    """A cover laid out like 441 Punahou: the list split into two side-by-side tables, numbers
+    """A cover laid out like some real Revit sets: the list split into two side-by-side tables, numbers
     in a bigger font than names, and a project description in the numbers' font to the right."""
     doc = pymupdf.open()
     for _ in range(max(p for _, p in bookmarks)):
