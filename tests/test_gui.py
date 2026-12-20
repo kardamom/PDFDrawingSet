@@ -16,7 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pymupdf  # noqa: E402
 from PySide6.QtCore import QCoreApplication, QSettings, Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
 from dset.gui import style  # noqa: E402
 from dset.gui.app import NOT_CHECKED, PROBLEM, MainWindow, app_icon, placement  # noqa: E402
@@ -142,7 +142,7 @@ def test_open_runs_preview_and_colours_inserts(window, project):
     assert t.item(i, 0).background().color() != t.item(0, 0).background().color()
     assert column(window.inputs_table, 1) == ["123 MAIN ST.pdf", "Smith (Structural).pdf"]
     assert window.windowTitle().startswith("123 MAIN ST — Drawing Set Builder")
-    assert window.recent() == [str(project)]
+    assert window.recent() == [str(project / '123 MAIN ST.dset.yaml')]
     assert window.project_box.itemText(0) == f"123 MAIN ST    —    {project / '123 MAIN ST.dset.yaml'}"
 
 
@@ -290,7 +290,34 @@ def test_placement_in_words():
 def test_tab_and_empty_check_message(window):
     assert window.tabs.tabText(1) == "Check output"
     assert window.report_label.text() == NOT_CHECKED
-    assert window.inputs_hint.isVisibleTo(window) and not window.inputs_table.isVisibleTo(window)
+    # No project yet: the start page explains what a project is, instead of an empty workspace.
+    assert window.stack.currentWidget() is window.start_page
+    assert ".dset.yaml" in window.start_page.findChildren(QLabel)[1].text()
+    assert window.start_new_btn.isEnabled() and window.start_open_btn.isEnabled()
+    assert not window.start_recent.isVisibleTo(window)  # nothing recent yet
+
+
+def test_start_page_lists_recent_project_files(qapp, tmp_path):
+    """Recent projects are remembered by their project file; folders saved by older versions still
+    work, and a click on the start page opens the project."""
+    folder = tmp_path / "Old Job" / "Drawing Set"
+    folder.mkdir(parents=True)
+    rp = folder / "OLD JOB.dset.yaml"
+    rp.write_text('name: Old Job\naddress: OLD JOB\nprimary:\n  file: "*.pdf"\n', encoding="utf-8")
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    settings.setValue("recent", [str(folder)])  # as older versions saved it
+    w = MainWindow(settings)
+    w.opener = lambda p: None
+    try:
+        assert w.recent() == [str(rp)]
+        assert w.stack.currentWidget() is w.start_page
+        assert w.start_recent.isVisibleTo(w) and w.start_recent.count() == 1
+        assert w.start_recent.item(0).text() == f"Old Job    —    {rp}"
+        w.start_recent.itemClicked.emit(w.start_recent.item(0))
+        wait_idle(w)
+        assert w.recipe_path == rp and w.stack.currentWidget() is w.work_page
+    finally:
+        w.close()
 
 
 @needs_sample
@@ -511,7 +538,7 @@ def test_project_settings(window, project):
     assert window.edit_settings()
     wait_idle(window)
     assert window.recipe_path == target and target.is_file()
-    assert window.recent() == [str(target.parent)]
+    assert window.recent() == [str(target)]
     assert window.plan is not None and window.plan.docs  # the preview still finds every PDF
     assert "Recipe moved from" in log_text(window)
 

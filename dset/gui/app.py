@@ -24,8 +24,8 @@ from PySide6.QtCore import QElapsedTimer, QSettings, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFontDatabase, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
-    QHeaderView, QLabel, QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QStyledItemDelegate,
-    QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QHeaderView, QLabel, QListWidget, QListWidgetItem, QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QSplitter,
+    QStackedWidget, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from .. import DsetError, __version__, freshness, recipe as recipe_mod, recipe_edit, sources
@@ -36,6 +36,13 @@ from . import style
 from .editor import SettingsDialog, SourceDialog
 
 MAX_RECENT = 10
+START_TEXT = (
+    "Combines the Revit sheet export with the consultants' PDFs into one drawing set, in sheet order, "
+    "with bookmarks and page labels, and checks it against the sheet index on the cover.\n\n"
+    "Each drawing set is a project: a small file ending in .dset.yaml that says which PDFs to use, where "
+    "each goes in the set, and where the combined PDF is saved. The PDFs stay where they are; when a "
+    "consultant sends a new revision, drop it in their folder and build again."
+)
 INK = QColor(style.TEXT)  # text on tinted rows
 PROBLEM = style.qcolor(style.PROBLEM)
 NOT_CHECKED = ("Nothing checked yet. Build the set, or choose a PDF above and click Check, to compare the "
@@ -261,15 +268,20 @@ class MainWindow(QMainWindow):
         self.project_box.activated.connect(self._recent_chosen)
         row.addWidget(self.project_box, 1)
         self.open_btn = QPushButton("Open project…")
-        self.open_btn.setToolTip("Pick a project folder, one with a .dset.yaml recipe (Ctrl+O)")
+        self.open_btn.setToolTip("Open a project file (.dset.yaml) you made before (Ctrl+O)")
         self.open_btn.clicked.connect(lambda: self.choose_project())
         row.addWidget(self.open_btn)
         self.new_btn = QPushButton("New project…")
-        self.new_btn.setToolTip("Start a project in a folder of PDFs: dset writes a recipe, guessing the Revit "
-                                "export and the consultant sets from the files (Ctrl+N)")
+        self.new_btn.setToolTip("Start a project from a folder of PDFs: it finds the Revit export and the "
+                                "consultants' sets and writes the project file there (Ctrl+N)")
         self.new_btn.clicked.connect(lambda: self.new_project())
         row.addWidget(self.new_btn)
         v.addLayout(row)
+
+        work = QWidget()
+        wv = QVBoxLayout(work)
+        wv.setContentsMargins(0, 0, 0, 0)
+        wv.setSpacing(8)
 
         acts = QHBoxLayout()
         self.preview_btn = QPushButton("Preview")
@@ -291,13 +303,13 @@ class MainWindow(QMainWindow):
         self.stale_label.setVisible(False)
         acts.addWidget(self.stale_label)
         acts.addStretch(1)
-        v.addLayout(acts)
+        wv.addLayout(acts)
 
         # Input files: one row per source PDF, editable (double-click a row, or the buttons below).
         inputs = QGroupBox("Input files")
         iv = QVBoxLayout(inputs)
-        self.inputs_hint = _label("Choose a project from the list, click Open project…, drop a project "
-                                  "folder on this window, or start one with New project….", "muted")
+        self.inputs_hint = _label("", "muted")
+        self.inputs_hint.setVisible(False)
         iv.addWidget(self.inputs_hint)
         self.inputs_table = _table(["Source", "File", "Folder", "Placement", "Pages", "Sheet numbers from",
                                     "Modified", "Since last build"], stretch=1)
@@ -337,7 +349,7 @@ class MainWindow(QMainWindow):
         edits.addStretch(1)
         edits.addWidget(self.settings_btn)
         iv.addLayout(edits)
-        v.addWidget(inputs)
+        wv.addWidget(inputs)
 
         output = QGroupBox("Output")
         og = QGridLayout(output)
@@ -368,7 +380,7 @@ class MainWindow(QMainWindow):
         self.check_last_btn.setToolTip("Compare the last build's PDF bookmarks with the Revit sheet index")
         self.check_last_btn.clicked.connect(lambda: self.check_sheets(master=False))
         og.addWidget(self.check_last_btn, 2, 3)
-        v.addWidget(output)
+        wv.addWidget(output)
 
         self.busy_panel = QFrame()
         self.busy_panel.setObjectName("busy")
@@ -389,7 +401,7 @@ class MainWindow(QMainWindow):
         self.busy_step.setWordWrap(True)
         bp.addWidget(self.busy_step)
         self.busy_panel.setVisible(False)
-        v.addWidget(self.busy_panel)
+        wv.addWidget(self.busy_panel)
         self._clock = QElapsedTimer()
         self._ticker = QTimer(self)
         self._ticker.setInterval(500)
@@ -435,8 +447,16 @@ class MainWindow(QMainWindow):
         self.log_view.setMaximumBlockCount(5000)
         self.log_view.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
 
+        wv.addWidget(self.tabs, 1)
+
+        self.stack = QStackedWidget()
+        self.start_page = self._build_start_page()
+        self.stack.addWidget(self.start_page)
+        self.stack.addWidget(work)
+        self.work_page = work
+
         split = QSplitter(Qt.Orientation.Vertical)
-        split.addWidget(self.tabs)
+        split.addWidget(self.stack)
         split.addWidget(self.log_view)
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 1)
@@ -451,6 +471,65 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+O"), self, lambda: self.choose_project())
         QShortcut(QKeySequence("Ctrl+N"), self, lambda: self.new_project())
         QShortcut(QKeySequence("Ctrl+K"), self, self.run_check)
+
+    def _build_start_page(self) -> QWidget:
+        """What the window shows before a project is open: what a project is, the two ways in, and
+        the recent projects."""
+        page = QWidget()
+        outer = QHBoxLayout(page)
+        col = QVBoxLayout()
+        col.setSpacing(10)
+        outer.addStretch(1)
+        outer.addLayout(col, 3)
+        outer.addStretch(1)
+
+        col.addStretch(1)
+        head = _label("Drawing Set Builder", "title")
+        f = head.font()
+        f.setPointSizeF(f.pointSizeF() * 1.8)
+        head.setFont(f)
+        col.addWidget(head)
+        about = QLabel(START_TEXT)
+        about.setWordWrap(True)
+        col.addWidget(about)
+        col.addSpacing(10)
+
+        def choice(button: QPushButton, text: str) -> None:
+            f = button.font()
+            f.setPointSizeF(f.pointSizeF() * 1.2)
+            button.setFont(f)
+            button.setMinimumHeight(44)
+            button.setMinimumWidth(200)
+            row = QHBoxLayout()
+            row.addWidget(button)
+            lb = QLabel(text)
+            lb.setWordWrap(True)
+            row.addWidget(lb, 1)
+            col.addLayout(row)
+
+        self.start_new_btn = QPushButton("New project…")
+        self.start_new_btn.setObjectName("accent")
+        self.start_new_btn.clicked.connect(lambda: self.new_project())
+        choice(self.start_new_btn, "Start from a folder of PDFs: the Revit export and the consultants' sets. "
+                                   "It works out which is which and where each goes, and writes the project "
+                                   "file in that folder. You can change anything afterwards.")
+        self.start_open_btn = QPushButton("Open project…")
+        self.start_open_btn.clicked.connect(lambda: self.choose_project())
+        choice(self.start_open_btn, "Open a project file (.dset.yaml) you made before. "
+                                    "You can also drop one, or its folder, on this window.")
+
+        col.addSpacing(10)
+        self.start_recent_label = _label("Recent projects", "title")
+        col.addWidget(self.start_recent_label)
+        self.start_recent = QListWidget()
+        self.start_recent.setToolTip("Click a project to open it")
+        self.start_recent.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.start_recent.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.start_recent.setUniformItemSizes(True)
+        self.start_recent.itemClicked.connect(lambda it: self.open_project(it.data(Qt.ItemDataRole.UserRole)))
+        col.addWidget(self.start_recent)
+        col.addStretch(1)
+        return page
 
     # ----------------------------------------------------------------- log
 
@@ -495,7 +574,8 @@ class MainWindow(QMainWindow):
             b.setEnabled(has_project and not busy)
         for b in (self.newest_btn, self.check_last_btn):
             b.setEnabled(has_project and not busy and self._has_last_build)
-        for b in (self.open_btn, self.new_btn, self.project_box):
+        for b in (self.open_btn, self.new_btn, self.project_box, self.start_new_btn, self.start_open_btn,
+                  self.start_recent):
             b.setEnabled(not busy)
         self.tabs.setEnabled(not busy)
         self._update_edit_buttons()
@@ -566,48 +646,67 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------------------- recent projects
 
     def recent(self) -> list[str]:
+        """The recent project files, newest first. Older settings remembered project folders: those
+        are read as the folder's project file."""
         v = self.settings.value("recent", [])
         if isinstance(v, str):
             v = [v]
-        return [p for p in (v or []) if Path(p).is_dir()]
+        out: list[str] = []
+        for p in v or []:
+            path = Path(p)
+            if path.is_dir():
+                try:
+                    path = recipe_mod.find(path)
+                except DsetError:
+                    continue
+            if path.is_file() and os.path.normcase(str(path)) not in {os.path.normcase(x) for x in out}:
+                out.append(str(path))
+        return out
 
-    def _forget(self, folder: Path) -> None:
-        key = os.path.normcase(str(folder))
+    def _forget(self, recipe: Path) -> None:
+        key = os.path.normcase(str(recipe))
         self.settings.setValue("recent", [p for p in self.recent() if os.path.normcase(p) != key])
 
-    def _remember(self, folder: Path) -> None:
-        key = os.path.normcase(str(folder))
+    def _remember(self, recipe: Path) -> None:
+        key = os.path.normcase(str(recipe))
         rest = [p for p in self.recent() if os.path.normcase(p) != key]
-        self.settings.setValue("recent", ([str(folder)] + rest)[:MAX_RECENT])
+        self.settings.setValue("recent", ([str(recipe)] + rest)[:MAX_RECENT])
         self._load_recent()
 
     def _load_recent(self) -> None:
         self.project_box.blockSignals(True)
         self.project_box.clear()
+        self.start_recent.clear()
         if self.recipe_path is None:
             self.project_box.addItem("Choose a project…", None)
-        for folder in self.recent():
-            try:
-                rp = recipe_mod.find(folder)
-                name, where = project_name(rp), str(rp)
-            except Exception:  # no single recipe there any more: show the folder
-                name, where = recipe_edit.project_folder_name(Path(folder)), folder
-            self.project_box.addItem(f"{name}    —    {where}", folder)
+        for rp in self.recent():
+            name = project_name(Path(rp))
+            self.project_box.addItem(f"{name}    —    {rp}", rp)
+            it = QListWidgetItem(f"{name}    —    {rp}")
+            it.setData(Qt.ItemDataRole.UserRole, rp)
+            it.setToolTip(rp)
+            self.start_recent.addItem(it)
         self.project_box.setCurrentIndex(0)  # the current project is always first once one is open
         self.project_box.blockSignals(False)
+        has = self.start_recent.count() > 0
+        if has:  # tall enough for every recent project, no taller
+            rows = self.start_recent.sizeHintForRow(0) * self.start_recent.count()
+            self.start_recent.setFixedHeight(rows + 2 * self.start_recent.frameWidth() + 6)
+        self.start_recent.setVisible(has)
+        self.start_recent_label.setVisible(has)
 
     def _recent_chosen(self, index: int) -> None:
-        folder = self.project_box.itemData(index)
-        if folder and (self.recipe_path is None or Path(folder) != self.recipe_path.parent):
-            self.open_project(folder)
+        rp = self.project_box.itemData(index)
+        if rp and (self.recipe_path is None or os.path.normcase(rp) != os.path.normcase(str(self.recipe_path))):
+            self.open_project(rp)
 
     # ----------------------------------------------------------------- actions
 
     def choose_project(self) -> None:
-        start = str(self.recipe_path.parent.parent) if self.recipe_path else ""
-        folder = QFileDialog.getExistingDirectory(self, "Open project folder", start)
-        if folder:
-            self.open_project(folder)
+        start = str(self.recipe_path.parent) if self.recipe_path else (self.recent()[0] if self.recent() else "")
+        path, _ = QFileDialog.getOpenFileName(self, "Open a project", start, "Drawing set projects (*.dset.yaml)")
+        if path:
+            self.open_project(path)
 
     def _show_title(self) -> None:
         if self.recipe_path is not None:
@@ -627,7 +726,8 @@ class MainWindow(QMainWindow):
         self._check_auto = True
         self._fresh = {}
         self._show_stale()
-        self._remember(rp.parent)
+        self._remember(rp)
+        self.stack.setCurrentWidget(self.work_page)
         self._show_title()
         self.pages_table.setRowCount(0)
         self.sheets_table.setRowCount(0)
@@ -950,9 +1050,9 @@ class MainWindow(QMainWindow):
             if target and os.path.normcase(os.path.abspath(target)) != os.path.normcase(str(r.path.absolute())):
                 moved, notes = recipe_edit.move_recipe(r.path, target)
                 path = moved.path
-                self._forget(r.path.parent)
+                self._forget(r.path)
                 self.recipe_path = path
-                self._remember(path.parent)
+                self._remember(path)
                 for n in notes:
                     self.log(n)
             return recipe_edit.set_settings(path, *d.values())
@@ -986,7 +1086,7 @@ class MainWindow(QMainWindow):
         try:
             r = p.recipe if p is not None else recipe_mod.load(self.recipe_path)
         except DsetError as e:
-            self.inputs_hint.setText(f"The recipe can't be read: {e}")
+            self.inputs_hint.setText(f"The project file can't be read: {e}")
             self.inputs_hint.setVisible(True)
             t.setVisible(False)
             return

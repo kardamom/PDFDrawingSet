@@ -243,11 +243,11 @@ class SettingsDialog(QDialog):
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         folder_name = r.base.name
         self.recipe_file = QLineEdit(str(r.path))
-        self.recipe_file.setToolTip("Where this project's .dset.yaml lives. Change it to move the recipe: its paths "
+        self.recipe_file.setToolTip("Where this project's .dset.yaml file lives. Change it to move the file: its paths "
                                     "are rewritten so they still find the same PDFs and output folder.")
         move = QPushButton("Choose…")
         move.clicked.connect(self._choose_recipe_file)
-        form.addRow("Recipe file", _row(self.recipe_file, move))
+        form.addRow("Project file", _row(self.recipe_file, move))
         self.name = QLineEdit(str(r.variables.get("name") or ""))
         self.name.setPlaceholderText(f"{r.name}   (shown in the window; the address or folder, if left empty)")
         form.addRow("Project name", self.name)
@@ -278,7 +278,7 @@ class SettingsDialog(QDialog):
         v.addWidget(buttons)
 
     def _choose_recipe_file(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Move the recipe to", self.recipe_file.text(),
+        path, _ = QFileDialog.getSaveFileName(self, "Move the project file to", self.recipe_file.text(),
                                               "dset recipes (*.dset.yaml)")
         if path:
             self.recipe_file.setText(str(Path(path)))

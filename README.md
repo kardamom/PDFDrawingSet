@@ -42,8 +42,9 @@ Projects\
 .venv\Scripts\dset-gui                   # or dset-gui "Clients\123 Main St\Drawing Set"
 ```
 
-The window starts empty: pick a project from the recent list, click **Open project…**, or drop a project
-folder (or its `.dset.yaml`) on the window. **Preview** shows the page order, coloured by source. **Build**
+A project is its `.dset.yaml` file, the way a document is its `.docx`. The window starts on a page that
+says so, with **New project…** (start from a folder of PDFs), **Open project…** (pick a `.dset.yaml`) and the
+recent projects; dropping a `.dset.yaml` or its folder on the window opens it too. **Preview** shows the page order, coloured by source. **Build**
 writes to the output folder and then checks the new build's sheets. **Output folder: Choose…** picks where
 builds go and saves it in the recipe's `output:` line (relative to the project when inside it; the file name
 part is kept; comments are untouched); **Open** shows it in Explorer.
@@ -62,7 +63,7 @@ also matches its later revisions, e.g. `*Civil*.pdf`), which match wins, pages, 
 sheet numbers come from and, for consultant sets, its placement (after / before / replace a Revit sheet or
 pattern like `A*`, after a page number, start or end; the list offers the Revit export's sheet numbers). The
 dialog shows which file the pattern finds as you type. **Add consultant…**, **Remove**, **Move up/down** and
-**Project settings…** (recipe file location, project name, address, output file name, bookmarks, page labels) do the rest. Every save keeps the
+**Project settings…** (project file location, project name, address, output file name, bookmarks, page labels) do the rest. Every save keeps the
 recipe's comments and layout, is checked by reading the recipe back (a bad edit is undone), and runs a
 new preview.
 
