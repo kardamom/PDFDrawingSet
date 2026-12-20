@@ -24,7 +24,7 @@ from PySide6.QtCore import QElapsedTimer, QSettings, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFontDatabase, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
-    QHeaderView, QLabel, QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QSplitter,
+    QHeaderView, QLabel, QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QStyledItemDelegate,
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -243,6 +243,7 @@ class MainWindow(QMainWindow):
         row.addWidget(_label("Project", "title"))
         self.project_box = QComboBox()
         self.project_box.setMinimumWidth(480)
+        self.project_box.setItemDelegate(QStyledItemDelegate(self.project_box))  # so the list's highlight follows the style sheet
         self.project_box.activated.connect(self._recent_chosen)
         row.addWidget(self.project_box, 1)
         self.open_btn = QPushButton("Open project…")
@@ -287,6 +288,11 @@ class MainWindow(QMainWindow):
         iv.addWidget(self.inputs_hint)
         self.inputs_table = _table(["Source", "File", "Folder", "Placement", "Pages", "Sheet numbers from",
                                     "Modified"], stretch=1)
+        # Always tall enough for every file: no scrollbars; long names are shortened in the middle
+        # (the full path is in the tooltip).
+        self.inputs_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.inputs_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.inputs_table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.inputs_table.setVisible(False)
         iv.addWidget(self.inputs_table)
         v.addWidget(inputs)
@@ -684,7 +690,7 @@ class MainWindow(QMainWindow):
                           _item(folder, colour=style.MUTED)]
             else:
                 cells += [_item(problem, bold=True, colour=style.ERROR, tip=f"in {r.base}"), _item("")]
-            cells.append(_item("the backbone of the set" if pos is None else placement(pos), colour=style.MUTED))
+            cells.append(_item("core set" if pos is None else placement(pos), colour=style.MUTED))
             if doc is not None:
                 total = len(doc.info.pages)
                 used = sum(1 for e in p.entries if e.source == name)
@@ -698,10 +704,15 @@ class MainWindow(QMainWindow):
             for col, it in enumerate(cells):
                 t.setItem(row, col, it)
         _fit_columns(t)
-        rows_h = sum(t.rowHeight(i) for i in range(t.rowCount()))
-        t.setFixedHeight(t.horizontalHeader().sizeHint().height() + rows_h + 2 * t.frameWidth() + 2)
+        self._fit_inputs_height()
         t.setVisible(True)
         self.inputs_hint.setVisible(False)
+
+    def _fit_inputs_height(self) -> None:
+        t = self.inputs_table
+        h = t.horizontalHeader()
+        header = max(h.height(), h.sizeHint().height())  # the real height is only known once shown
+        t.setFixedHeight(header + t.verticalHeader().length() + 2 * t.frameWidth())
 
     def _show_plan(self, p: Plan) -> None:
         self.plan = p
@@ -811,6 +822,11 @@ class MainWindow(QMainWindow):
             self.check_pdf(p)
         else:
             self.open_project(p)
+
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
+        if self.inputs_table.rowCount():
+            self._fit_inputs_height()
 
     def closeEvent(self, e) -> None:
         if self.task is not None:

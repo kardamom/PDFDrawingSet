@@ -9,9 +9,10 @@ from __future__ import annotations
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
-ORANGE = "#ff8c1a"
+ORANGE = "#f99d1b"
 ORANGE_HOVER = "#ffa347"
 ORANGE_DIM = "#8a4f12"
+SELECT = "#fdbf68"      # selection everywhere (lists, tables, text), with BLACK text
 BLACK = "#141414"
 BG = "#1e1e1e"         # window
 PANEL = "#262626"      # group boxes, panels
@@ -55,11 +56,16 @@ QComboBox {{
 }}
 QComboBox:hover {{ border-color: {ORANGE}; }}
 QComboBox QAbstractItemView {{
-    background: {FIELD}; selection-background-color: {ORANGE}; selection-color: {BLACK};
+    background: {FIELD}; border: 1px solid {ORANGE}; outline: 0;
+    selection-background-color: {SELECT}; selection-color: {BLACK};
 }}
+/* Needs a QStyledItemDelegate on the combo box (Fusion's own menu delegate ignores these). */
+QComboBox QAbstractItemView::item {{ color: {TEXT}; padding: 5px 8px; min-height: 22px; }}
+QComboBox QAbstractItemView::item:hover,
+QComboBox QAbstractItemView::item:selected {{ background: {SELECT}; color: {BLACK}; }}
 QTableWidget {{
     background: #222222; gridline-color: #303030; border: 1px solid {LINE};
-    selection-background-color: {ORANGE_DIM}; selection-color: #ffffff;
+    selection-background-color: {SELECT}; selection-color: {BLACK};
 }}
 QHeaderView::section {{
     background: {FIELD}; color: #c8c8c8; border: none; border-right: 1px solid {LINE};
@@ -95,7 +101,7 @@ def apply(app: QApplication) -> None:
         (QPalette.ColorRole.Window, BG), (QPalette.ColorRole.WindowText, TEXT),
         (QPalette.ColorRole.Base, "#222222"), (QPalette.ColorRole.AlternateBase, "#282828"),
         (QPalette.ColorRole.Text, TEXT), (QPalette.ColorRole.Button, BUTTON),
-        (QPalette.ColorRole.ButtonText, TEXT), (QPalette.ColorRole.Highlight, ORANGE),
+        (QPalette.ColorRole.ButtonText, TEXT), (QPalette.ColorRole.Highlight, SELECT),
         (QPalette.ColorRole.HighlightedText, BLACK), (QPalette.ColorRole.ToolTipBase, FIELD),
         (QPalette.ColorRole.ToolTipText, TEXT), (QPalette.ColorRole.PlaceholderText, MUTED),
         (QPalette.ColorRole.Link, ORANGE), (QPalette.ColorRole.BrightText, ORANGE),

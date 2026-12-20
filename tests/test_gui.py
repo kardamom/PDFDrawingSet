@@ -15,7 +15,7 @@ pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pymupdf  # noqa: E402
-from PySide6.QtCore import QCoreApplication, QSettings  # noqa: E402
+from PySide6.QtCore import QCoreApplication, QSettings, Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from dset.gui import style  # noqa: E402
@@ -290,7 +290,7 @@ def test_input_files_listed_before_and_after_reading(window, project):
     assert column(t, 0) == ["Revit export", "Structural"]
     assert column(t, 1) == ["123 MAIN ST.pdf", "Smith (Structural).pdf"]
     assert column(t, 2) == ["project folder", "project folder"]
-    assert column(t, 3) == ["the backbone of the set", "after the last A*"]
+    assert column(t, 3) == ["core set", "after the last A*"]
     assert column(t, 4) == ["…", "…"]
     wait_idle(window)
     assert column(t, 4) == ["23", "2"]
@@ -322,3 +322,21 @@ def test_log_times_each_step(window, project):
     text = log_text(window).replace("\xa0", " ")
     assert re.search(r"\d+\.\d s   Saving ", text)
     assert re.search(r"Building 123 MAIN ST: done in \d+\.\d s", text)
+
+
+@needs_sample
+def test_input_files_never_need_scrollbars(window, project):
+    # Eight inserts and a narrow window: every row still shows, with no scrollbars.
+    inserts = "".join(f'  - name: Extra {i}\n    file: "*(Structural).pdf"\n    position: end\n' for i in range(8))
+    (project / "123 MAIN ST.dset.yaml").write_text(RECIPE + inserts, encoding="utf-8")
+    window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    window.resize(700, 900)
+    window.show()
+    window.open_project(project)
+    wait_idle(window)
+    t = window.inputs_table
+    assert t.rowCount() == 10
+    assert t.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    assert t.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    assert t.verticalScrollBar().maximum() == 0  # nothing hidden below
+    assert t.viewport().height() >= t.verticalHeader().length()
