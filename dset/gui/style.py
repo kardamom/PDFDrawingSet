@@ -86,6 +86,15 @@ QComboBox QAbstractItemView {{
 }}
 /* Needs a QStyledItemDelegate on the combo box (Fusion's own menu delegate ignores these). */
 QComboBox QAbstractItemView::item {{ color: {TEXT}; padding: 5px 8px; min-height: 22px; }}
+QListWidget#recent {{ background: transparent; border: none; }}
+QListWidget#recent::item {{
+    background: {PANEL}; border: 1px solid {LINE}; border-radius: 6px; margin-bottom: 6px;
+}}
+QListWidget#recent::item:hover {{ background: {BUTTON}; border-color: {ORANGE}; }}
+QListWidget#recent::item:selected {{ background: {BUTTON}; border-color: {ORANGE}; }}
+QLabel#recentName {{ color: {TEXT}; font-weight: 600; background: transparent; }}
+QLabel#recentPath {{ color: {MUTED}; background: transparent; }}
+QLabel#recentOpen {{ color: {ORANGE}; font-weight: 600; background: transparent; }}
 QComboBox QAbstractItemView::item:hover,
 QComboBox QAbstractItemView::item:selected {{ background: {SELECT}; color: {BLACK}; }}
 QTableWidget {{

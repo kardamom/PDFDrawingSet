@@ -312,7 +312,8 @@ def test_start_page_lists_recent_project_files(qapp, tmp_path):
         assert w.recent() == [str(rp)]
         assert w.stack.currentWidget() is w.start_page
         assert w.start_recent.isVisibleTo(w) and w.start_recent.count() == 1
-        assert w.start_recent.item(0).text() == f"Old Job    —    {rp}"
+        card = w.start_recent.itemWidget(w.start_recent.item(0))
+        assert [lb.text() for lb in card.findChildren(QLabel)] == ["Old Job", str(rp), "Open  ›"]
         w.start_recent.itemClicked.emit(w.start_recent.item(0))
         wait_idle(w)
         assert w.recipe_path == rp and w.stack.currentWidget() is w.work_page

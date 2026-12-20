@@ -20,11 +20,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QElapsedTimer, QSettings, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QFontDatabase, QIcon, QKeySequence, QShortcut
+from PySide6.QtCore import QElapsedTimer, QSettings, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QBrush, QColor, QFontDatabase, QIcon, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
-    QHeaderView, QLabel, QListWidget, QListWidgetItem, QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QSplitter,
+    QHeaderView, QLabel, QListWidget, QListWidgetItem, QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy,
+    QSplitter,
     QStackedWidget, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -209,6 +210,22 @@ def _fit_columns(t: QTableWidget) -> None:
     for i in range(t.columnCount()):
         if h.sectionResizeMode(i) != QHeaderView.ResizeMode.Stretch:
             t.setColumnWidth(i, t.columnWidth(i) + 18)
+
+
+class _ElidedLabel(QLabel):
+    """A one-line label that shortens long text in the middle rather than widening its window."""
+
+    def __init__(self, text: str, name: str):
+        super().__init__(text)
+        self.setObjectName(name)
+        self.setMinimumWidth(40)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+
+    def paintEvent(self, e) -> None:
+        p = QPainter(self)
+        p.setPen(self.palette().color(self.foregroundRole()))
+        text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideMiddle, self.width())
+        p.drawText(self.rect(), int(self.alignment()), text)
 
 
 def _label(text: str = "", name: str | None = None, selectable: bool = False) -> QLabel:
@@ -521,11 +538,14 @@ class MainWindow(QMainWindow):
         col.addSpacing(10)
         self.start_recent_label = _label("Recent projects", "title")
         col.addWidget(self.start_recent_label)
+        # Each recent project is a card: its name, its project file, and "Open"; the card lights up
+        # under the mouse and the pointer becomes a hand, so it reads as something to click.
         self.start_recent = QListWidget()
-        self.start_recent.setToolTip("Click a project to open it")
+        self.start_recent.setObjectName("recent")
         self.start_recent.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.start_recent.setTextElideMode(Qt.TextElideMode.ElideMiddle)
-        self.start_recent.setUniformItemSizes(True)
+        self.start_recent.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.start_recent.setMouseTracking(True)
+        self.start_recent.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
         self.start_recent.itemClicked.connect(lambda it: self.open_project(it.data(Qt.ItemDataRole.UserRole)))
         col.addWidget(self.start_recent)
         col.addStretch(1)
@@ -682,18 +702,40 @@ class MainWindow(QMainWindow):
         for rp in self.recent():
             name = project_name(Path(rp))
             self.project_box.addItem(f"{name}    —    {rp}", rp)
-            it = QListWidgetItem(f"{name}    —    {rp}")
+            it = QListWidgetItem()
             it.setData(Qt.ItemDataRole.UserRole, rp)
-            it.setToolTip(rp)
+            it.setData(Qt.ItemDataRole.AccessibleTextRole, f"Open {name}, {rp}")
+            it.setToolTip(f"Open {rp}")
+            card = self._recent_card(name, rp)
+            it.setSizeHint(QSize(0, card.sizeHint().height()))  # as wide as the list, no wider
             self.start_recent.addItem(it)
+            self.start_recent.setItemWidget(it, card)
         self.project_box.setCurrentIndex(0)  # the current project is always first once one is open
         self.project_box.blockSignals(False)
         has = self.start_recent.count() > 0
         if has:  # tall enough for every recent project, no taller
-            rows = self.start_recent.sizeHintForRow(0) * self.start_recent.count()
-            self.start_recent.setFixedHeight(rows + 2 * self.start_recent.frameWidth() + 6)
+            rows = sum(self.start_recent.item(i).sizeHint().height() + 6 for i in range(self.start_recent.count()))
+            self.start_recent.setFixedHeight(rows + 2 * self.start_recent.frameWidth() + 4)
         self.start_recent.setVisible(has)
         self.start_recent_label.setVisible(has)
+
+    def _recent_card(self, name: str, path: str) -> QWidget:
+        card = QWidget()
+        card.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)  # clicks go to the list
+        card.setStyleSheet("background: transparent;")
+        h = QHBoxLayout(card)
+        h.setContentsMargins(12, 7, 12, 7)
+        text = QVBoxLayout()
+        text.setSpacing(1)
+        title = _label(name, "recentName")
+        f = title.font()
+        f.setPointSizeF(f.pointSizeF() * 1.1)
+        title.setFont(f)
+        text.addWidget(title)
+        text.addWidget(_ElidedLabel(path, "recentPath"))  # long paths shortened in the middle
+        h.addLayout(text, 1)
+        h.addWidget(_label("Open  ›", "recentOpen"))
+        return card
 
     def _recent_chosen(self, index: int) -> None:
         rp = self.project_box.itemData(index)
