@@ -84,6 +84,22 @@ class Recipe:
         found = [p for p in found if p.is_file() and p.suffix.lower() == ".pdf"]
         return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
 
+    def master_path(self) -> Path:
+        """The primary (Revit export) file the recipe currently resolves to."""
+        from . import sources
+
+        path, _ = sources.resolve(self.primary.file, self.base, self.primary.pick,
+                                  set(self.existing_outputs()), "primary")
+        return path
+
+    def newest_output(self) -> Path:
+        """The most recently built output; an error if nothing has been built yet."""
+        outs = self.existing_outputs()
+        if not outs:
+            raise DsetError(f"{self.path.parent.name}: nothing built yet — run build first, "
+                            "or check the Revit export instead")
+        return outs[0]
+
 
 class _Wild:
     def __format__(self, spec):
@@ -154,6 +170,18 @@ def find(path: str | Path) -> Path:
     if not path.is_file():
         raise DsetError(f"recipe not found: {path}")
     return path
+
+
+def sheets_target(arg: str | Path, master: bool = False) -> Path:
+    """What `sheets` checks: a PDF as given; for a project folder or recipe, its newest built
+    output, or its master (Revit export) when `master` is set."""
+    p = Path(arg)
+    if p.suffix.lower() == ".pdf":
+        if not p.is_file():
+            raise DsetError(f"file not found: {p}")
+        return p
+    r = load(arg)
+    return r.master_path() if master else r.newest_output()
 
 
 def load(path: str | Path) -> Recipe:

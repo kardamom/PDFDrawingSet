@@ -16,12 +16,16 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest"]
+gui = ["PySide6-Essentials>=6.6"]
 
 [project.scripts]
 dset = "dset.cli:main"
 
+[project.gui-scripts]
+dset-gui = "dset.gui:main"
+
 [tool.setuptools]
-packages = ["dset"]
+packages = ["dset", "dset.gui"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

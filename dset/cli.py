@@ -120,28 +120,10 @@ def cmd_purge(args) -> int:
     return WARNINGS if failed else OK
 
 
-def _sheets_target(arg: str, master: bool) -> Path:
-    """A PDF as given; for a project/recipe, the newest built output (or the master with --master)."""
-    p = Path(arg)
-    if p.suffix.lower() == ".pdf":
-        if not p.is_file():
-            raise DsetError(f"file not found: {p}")
-        return p
-    r = recipe_mod.load(arg)
-    if master:
-        from . import sources
-        path, _ = sources.resolve(r.primary.file, r.base, r.primary.pick, set(r.existing_outputs()), "primary")
-        return path
-    outs = r.existing_outputs()
-    if not outs:
-        raise DsetError(f"{r.path.parent.name}: nothing built yet — run build first, or use --master")
-    return outs[0]
-
-
 def cmd_sheets(args) -> int:
     from .sheetindex import compare
 
-    path = _sheets_target(args.target, args.master)
+    path = recipe_mod.sheets_target(args.target, args.master)
     rep = compare(path, args.index_pages)
     print(f"{path.name}")
     for n in rep.notes:

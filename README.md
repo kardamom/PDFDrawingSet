@@ -35,6 +35,19 @@ Projects\
    `scripts\dset-window.cmd` (`COLS`, `ROWS`, `COLOUR` at the top).
 4. Take the result from `pdf_out\` (e.g. drag it into Google Drive on the web).
 
+## Window (GUI)
+
+```
+.venv\Scripts\pip install -e .[gui]      # once (a uv-made venv: uv pip install -e .[gui])
+.venv\Scripts\dset-gui                   # or dset-gui "Clients\123 Main St\Drawing Set"
+```
+
+Open a project folder (or drop it, or its `.dset.yaml`, on the window); the last projects are remembered and
+the most recent one opens on start. **Preview** shows the page order, coloured by source. **Build** writes to
+`pdf_out\` and then checks the new build's sheets. The **Sheets** buttons check the newest build, the Revit
+export, or any other PDF (dropping a PDF on the window does the same). Notes and warnings appear in the log at
+the bottom. Shortcuts: F5 preview, Ctrl+B build, Ctrl+O open.
+
 ## Commands
 
 A project folder or its `.dset.yaml` file can be given wherever RECIPE appears.

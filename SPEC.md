@@ -245,7 +245,10 @@ Performance target: a 200-sheet set with 4–6 consultant files builds in under 
 - `new` command; single-exe packaging.
 
 **Phase 3 — GUI**
-- Main window per §6, recipe editing, preview list, thumbnails, recent projects, file association.
+- *Stage 1, runner window* ✅ *built 2026-12-19* (`dset-gui`, `dset/gui/`): open a project folder (picker, recent list, or drop), Preview, Build (then checks the new build's sheets), Sheets of the newest build / Revit export / any PDF, open output folder / newest build. Page order coloured by source; sheet check with problem rows highlighted and a "problems only" filter; message log. Jobs run on a background thread. Recipes are not edited yet.
+- Stage 2: packaging (PyInstaller), shortcut, `.dset.yaml` file association.
+- Stage 3: recipe editing per §6 (inserts, anchors from detected sheet numbers, page ranges, newer-than-last-build badges).
+- Stage 4: thumbnails, drag-to-reorder in the preview, change summary.
 
 **Phase 4 — Nice-to-haves (as needed)**
 - Watch-folder auto-rebuild.
