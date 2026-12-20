@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Part of dset. Licensed under the GNU Affero General Public License v3.0; see LICENSE.
 
-"""The runner window: open a project, then Preview, Build and check sheets.
+"""The runner window: open a project, then Preview, Build and check the output.
 
 Everything here is presentation; the work is done by the same library calls the CLI uses,
 run on a background thread so the window stays responsive during a build.
@@ -9,7 +9,9 @@ run on a background thread so the window stays responsive during a build.
 
 from __future__ import annotations
 
+import html
 import os
+import re
 import sys
 import time
 import traceback
@@ -18,23 +20,26 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QSettings, Qt, QThread, Signal
+from PySide6.QtCore import QElapsedTimer, QSettings, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFontDatabase, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
-    QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget,
-    QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
+    QHeaderView, QLabel, QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QSplitter,
+    QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from .. import DsetError, __version__, recipe as recipe_mod
+from .. import DsetError, __version__, recipe as recipe_mod, sources
 from ..assemble import PRIMARY, Plan, build, display_title, plan
+from ..recipe import Anchor, Recipe
 from ..sheetindex import Report, compare
+from . import style
 
 MAX_RECENT = 10
-INK = QColor("#1a1a1a")  # text on tinted rows, so they stay readable in dark mode too
-TINTS = [QColor(c) for c in ("#dbeafe", "#dcfce7", "#fef3c7", "#fce7f3", "#e0e7ff", "#ccfbf1",
-                             "#ffedd5", "#f3e8ff")]
-PROBLEM = QColor("#f6cfcf")
+INK = QColor(style.TEXT)  # text on tinted rows
+TINTS = [QColor(c) for c in style.TINTS]
+PROBLEM = QColor(style.PROBLEM)
+NOT_CHECKED = ("Nothing checked yet. Build the set, or use one of the Sheets buttons, to compare the "
+               "cover's Revit sheet index with the PDF bookmarks.")
 
 
 # --------------------------------------------------------------------------- background jobs
@@ -45,48 +50,63 @@ class Built:
     plan: Plan
     path: Path
     seconds: float
-    report: Report | None  # sheet check of the new build
+    report: Report | None  # check of the new build
     report_error: str | None
 
 
-def do_preview(recipe_path: Path) -> Plan:
-    return plan(recipe_mod.load(recipe_path))
+def do_preview(recipe_path: Path, progress=None) -> Plan:
+    return plan(recipe_mod.load(recipe_path), progress=progress)
 
 
-def do_build(recipe_path: Path) -> Built:
+def do_build(recipe_path: Path, progress=None) -> Built:
     t0 = time.time()
-    p = plan(recipe_mod.load(recipe_path))
-    out = build(p)
+    p = plan(recipe_mod.load(recipe_path), progress=progress)
+    out = build(p, progress=progress)
     seconds = time.time() - t0
+    if progress:
+        progress(f"Checking the sheets of {out.name}", 0, 0)
     try:
         return Built(p, out, seconds, compare(out), None)
     except DsetError as e:
         return Built(p, out, seconds, None, str(e))
 
 
-def do_sheets(target: Path, master: bool = False) -> Report:
-    return compare(recipe_mod.sheets_target(target, master))
+def do_sheets(target: Path, master: bool = False, progress=None) -> Report:
+    path = recipe_mod.sheets_target(target, master)
+    if progress:
+        progress(f"Checking the sheets of {path.name}", 0, 0)
+    return compare(path)
 
 
 class Task(QThread):
-    """Runs fn(*args) off the GUI thread; reports the result or a readable error."""
+    """Runs fn(*args, progress=…) off the GUI thread; reports progress, then the result or a
+    readable error."""
 
     succeeded = Signal(object)
     failed = Signal(str)
+    # step, done, total (0 = can't be counted), when (time.monotonic() on this thread: the PDF
+    # libraries can hold up the GUI thread, so times measured there would be wrong)
+    progress = Signal(str, int, int, float)
 
     def __init__(self, fn: Callable, *args, parent=None):
         super().__init__(parent)
         self._fn, self._args = fn, args
+        self.started_at = self.ended_at = time.monotonic()
 
     def run(self) -> None:
+        self.started_at = time.monotonic()
+        report = lambda step, done, total: self.progress.emit(step, done, total, time.monotonic())
         try:
-            result = self._fn(*self._args)
+            result = self._fn(*self._args, progress=report)
         except DsetError as e:
+            self.ended_at = time.monotonic()
             self.failed.emit(f"ERROR: {e}")
             return
         except Exception:
+            self.ended_at = time.monotonic()
             self.failed.emit("Unexpected error:\n" + traceback.format_exc())
             return
+        self.ended_at = time.monotonic()
         self.succeeded.emit(result)
 
 
@@ -99,18 +119,49 @@ def project_name(recipe_path: Path) -> str:
     return name[: -len(".dset.yaml")] if name.lower().endswith(".dset.yaml") else recipe_path.stem
 
 
-def _item(text, tint: QColor | None = None, bold: bool = False, right: bool = False) -> QTableWidgetItem:
+def placement(a: Anchor) -> str:
+    """An insert's position in words."""
+    v = a.value
+    pattern = isinstance(v, str) and any(c in v for c in "*?")
+    return {
+        "start": "at the start",
+        "end": "at the end",
+        "before": f"before the first {v}" if pattern else f"before {v}",
+        "after": f"after the last {v}" if pattern else f"after {v}",
+        "replace": f"replaces {v}",
+        "after_page": f"after page {v}",
+    }.get(a.kind, a.describe())
+
+
+def source_tints(r: Recipe) -> dict[str, QColor | None]:
+    """The colour each source gets in the tables: none for the Revit export, then one per insert."""
+    tints: dict[str, QColor | None] = {PRIMARY: None}
+    for i, ins in enumerate(r.inserts):
+        tints[ins.name] = TINTS[i % len(TINTS)]
+    return tints
+
+
+def _stamp(path: Path) -> str:
+    return datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+
+
+def _item(text, tint: QColor | None = None, bold: bool = False, right: bool = False,
+          colour: str | None = None, tip: str | None = None) -> QTableWidgetItem:
     it = QTableWidgetItem("" if text is None else str(text))
     it.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
     if tint is not None:
         it.setBackground(QBrush(tint))
         it.setForeground(QBrush(INK))
+    if colour:
+        it.setForeground(QBrush(QColor(colour)))
     if bold:
         f = it.font()
         f.setBold(True)
         it.setFont(f)
     if right:
         it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    if tip:
+        it.setToolTip(tip)
     return it
 
 
@@ -118,12 +169,14 @@ def _table(headers: list[str], stretch: int) -> QTableWidget:
     t = QTableWidget(0, len(headers))
     t.setHorizontalHeaderLabels(headers)
     t.verticalHeader().setVisible(False)
-    t.verticalHeader().setDefaultSectionSize(22)
+    t.verticalHeader().setDefaultSectionSize(24)
     t.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
     t.setWordWrap(False)
+    t.setShowGrid(False)
     h = t.horizontalHeader()
     h.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
     h.setSectionResizeMode(stretch, QHeaderView.ResizeMode.Stretch)
+    h.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
     return t
 
 
@@ -135,6 +188,15 @@ def _fit_columns(t: QTableWidget) -> None:
     for i in range(t.columnCount()):
         if h.sectionResizeMode(i) != QHeaderView.ResizeMode.Stretch:
             t.setColumnWidth(i, t.columnWidth(i) + 18)
+
+
+def _label(text: str = "", name: str | None = None, selectable: bool = False) -> QLabel:
+    lb = QLabel(text)
+    if name:
+        lb.setObjectName(name)
+    if selectable:
+        lb.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    return lb
 
 
 def _open_file(path: Path) -> None:
@@ -151,7 +213,13 @@ class MainWindow(QMainWindow):
         self.recipe_path: Path | None = None
         self.task: Task | None = None
         self.report: Report | None = None
+        self.plan: Plan | None = None  # the last preview or build
         self.opener: Callable[[Path], None] = _open_file  # replaced in tests
+
+        self._job = ""
+        self._step: str | None = None
+        self._step_total = 0
+        self._step_at = 0.0
 
         self.setWindowTitle(f"dset {__version__}")
         self.setAcceptDrops(True)
@@ -161,7 +229,7 @@ class MainWindow(QMainWindow):
         if geo is not None:
             self.restoreGeometry(geo)
         else:
-            self.resize(1150, 820)
+            self.resize(1250, 900)
         self._set_busy(False)
 
     # ----------------------------------------------------------------- layout
@@ -169,14 +237,16 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         central = QWidget()
         v = QVBoxLayout(central)
+        v.setSpacing(8)
 
         row = QHBoxLayout()
-        row.addWidget(QLabel("Project:"))
+        row.addWidget(_label("Project", "title"))
         self.project_box = QComboBox()
         self.project_box.setMinimumWidth(480)
         self.project_box.activated.connect(self._recent_chosen)
         row.addWidget(self.project_box, 1)
-        self.open_btn = QPushButton("Open folder…")
+        self.open_btn = QPushButton("Open project…")
+        self.open_btn.setToolTip("Pick a project folder, one with a .dset.yaml recipe (Ctrl+O)")
         self.open_btn.clicked.connect(lambda: self.choose_project())
         row.addWidget(self.open_btn)
         v.addLayout(row)
@@ -186,7 +256,8 @@ class MainWindow(QMainWindow):
         self.preview_btn.setToolTip("Show the final page order without writing anything (F5)")
         self.preview_btn.clicked.connect(self.preview)
         self.build_btn = QPushButton("Build")
-        self.build_btn.setToolTip("Build the combined PDF into pdf_out, then check its sheets (Ctrl+B)")
+        self.build_btn.setObjectName("accent")
+        self.build_btn.setToolTip("Build the combined PDF into the output folder, then check it (Ctrl+B)")
         self.build_btn.clicked.connect(self.build)
         self.open_after = QCheckBox("Open when built")
         self.open_after.setChecked(self.settings.value("open_after", False, type=bool))
@@ -200,34 +271,85 @@ class MainWindow(QMainWindow):
         self.sheets_pdf_btn = QPushButton("Sheets: other PDF…")
         self.sheets_pdf_btn.setToolTip("Check any PDF, e.g. a build you renamed (or drop a PDF on the window)")
         self.sheets_pdf_btn.clicked.connect(lambda: self.check_pdf())
-        self.folder_btn = QPushButton("Output folder")
-        self.folder_btn.clicked.connect(self.open_output_folder)
-        self.newest_btn = QPushButton("Open newest build")
-        self.newest_btn.clicked.connect(self.open_newest)
         for w in (self.preview_btn, self.build_btn, self.open_after):
             acts.addWidget(w)
         acts.addSpacing(24)
         for w in (self.sheets_build_btn, self.sheets_master_btn, self.sheets_pdf_btn):
             acts.addWidget(w)
         acts.addStretch(1)
-        acts.addWidget(self.folder_btn)
-        acts.addWidget(self.newest_btn)
         v.addLayout(acts)
 
-        self.sources_label = QLabel("Open a project folder (one with a .dset.yaml recipe), or drop it here.")
-        self.sources_label.setWordWrap(True)
-        self.sources_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        v.addWidget(self.sources_label)
+        # Input files: one row per source PDF. (Choosing files per row comes later.)
+        inputs = QGroupBox("Input files")
+        iv = QVBoxLayout(inputs)
+        self.inputs_hint = _label("Choose a project from the list, click Open project…, or drop a project "
+                                  "folder on this window.", "muted")
+        iv.addWidget(self.inputs_hint)
+        self.inputs_table = _table(["Source", "File", "Folder", "Placement", "Pages", "Sheet numbers from",
+                                    "Modified"], stretch=1)
+        self.inputs_table.setVisible(False)
+        iv.addWidget(self.inputs_table)
+        v.addWidget(inputs)
+
+        output = QGroupBox("Output")
+        og = QGridLayout(output)
+        og.setColumnStretch(1, 1)
+        og.addWidget(_label("Folder", "muted"), 0, 0)
+        self.output_label = _label("-", selectable=True)
+        og.addWidget(self.output_label, 0, 1)
+        self.output_choose_btn = QPushButton("Choose…")
+        self.output_choose_btn.setToolTip("Pick where builds are written; saved in the project's recipe")
+        self.output_choose_btn.clicked.connect(lambda: self.choose_output_folder())
+        self.output_open_btn = QPushButton("Open")
+        self.output_open_btn.setToolTip("Open the output folder in Explorer")
+        self.output_open_btn.clicked.connect(self.open_output_folder)
+        og.addWidget(self.output_choose_btn, 0, 2)
+        og.addWidget(self.output_open_btn, 0, 3)
+        og.addWidget(_label("Next build", "muted"), 1, 0)
+        self.next_label = _label("-", selectable=True)
+        og.addWidget(self.next_label, 1, 1, 1, 3)
+        og.addWidget(_label("Newest build", "muted"), 2, 0)
+        self.newest_label = _label("-", selectable=True)
+        og.addWidget(self.newest_label, 2, 1)
+        self.newest_btn = QPushButton("Open newest build")
+        self.newest_btn.clicked.connect(self.open_newest)
+        og.addWidget(self.newest_btn, 2, 2, 1, 2)
+        v.addWidget(output)
+
+        self.busy_panel = QFrame()
+        self.busy_panel.setObjectName("busy")
+        bp = QVBoxLayout(self.busy_panel)
+        head = QHBoxLayout()
+        self.busy_title = _label("", "title")
+        f = self.busy_title.font()
+        f.setPointSizeF(f.pointSizeF() * 1.15)
+        self.busy_title.setFont(f)
+        self.busy_time = QLabel("")
+        head.addWidget(self.busy_title, 1)
+        head.addWidget(self.busy_time)
+        bp.addLayout(head)
+        self.busy_bar = QProgressBar()
+        self.busy_bar.setTextVisible(True)
+        bp.addWidget(self.busy_bar)
+        self.busy_step = QLabel("")
+        self.busy_step.setWordWrap(True)
+        bp.addWidget(self.busy_step)
+        self.busy_panel.setVisible(False)
+        v.addWidget(self.busy_panel)
+        self._clock = QElapsedTimer()
+        self._ticker = QTimer(self)
+        self._ticker.setInterval(500)
+        self._ticker.timeout.connect(self._tick)
 
         self.tabs = QTabWidget()
         self.pages_table = _table(["#", "Sheet", "Title", "Source", "Source page", "Size"], stretch=2)
         self.tabs.addTab(self.pages_table, "Page order")
 
-        sheets_tab = QWidget()
-        sv = QVBoxLayout(sheets_tab)
-        sv.setContentsMargins(0, 4, 0, 0)
+        check_tab = QWidget()
+        sv = QVBoxLayout(check_tab)
+        sv.setContentsMargins(6, 6, 6, 6)
         top = QHBoxLayout()
-        self.report_label = QLabel("No sheet check yet.")
+        self.report_label = QLabel(NOT_CHECKED)
         self.report_label.setWordWrap(True)
         top.addWidget(self.report_label, 1)
         self.problems_only = QCheckBox("Problems only")
@@ -236,7 +358,7 @@ class MainWindow(QMainWindow):
         sv.addLayout(top)
         self.sheets_table = _table(["Sheet", "Revit sheet index", "PDF bookmark", "PDF page", "Status"], stretch=1)
         sv.addWidget(self.sheets_table)
-        self.tabs.addTab(sheets_tab, "Sheet check")
+        self.tabs.addTab(check_tab, "Check output")
 
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
@@ -246,54 +368,115 @@ class MainWindow(QMainWindow):
         split = QSplitter(Qt.Orientation.Vertical)
         split.addWidget(self.tabs)
         split.addWidget(self.log_view)
-        split.setStretchFactor(0, 4)
+        split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 1)
         v.addWidget(split, 1)
         self.setCentralWidget(central)
 
         self.status_label = QLabel("")
-        self.spinner = QProgressBar()
-        self.spinner.setRange(0, 0)
-        self.spinner.setMaximumWidth(160)
         self.statusBar().addWidget(self.status_label, 1)
-        self.statusBar().addPermanentWidget(self.spinner)
 
         QShortcut(QKeySequence("F5"), self, self.preview)
         QShortcut(QKeySequence("Ctrl+B"), self, self.build)
         QShortcut(QKeySequence("Ctrl+O"), self, lambda: self.choose_project())
 
-    # ----------------------------------------------------------------- state
+    # ----------------------------------------------------------------- log
 
-    def log(self, text: str) -> None:
+    def log(self, text: str, kind: str | None = None) -> None:
+        """One or more lines with a time stamp. kind: info, job, step, done, warn or error (by
+        default worked out from the text)."""
+        if kind is None:
+            kind = ("error" if text.startswith(("ERROR", "Unexpected error")) else
+                    "warn" if text.startswith("WARNING") else "info")
+        colour = {"job": style.ORANGE, "step": style.MUTED, "done": style.OK, "warn": style.WARN,
+                  "error": style.ERROR}.get(kind, style.TEXT)
         stamp = datetime.now().strftime("%H:%M:%S")
         for i, line in enumerate(text.splitlines() or [""]):
-            self.log_view.appendPlainText(f"{stamp if i == 0 else ' ' * len(stamp)}  {line}")
+            body = re.sub(r" {2,}", lambda m: "&nbsp;" * len(m.group()), html.escape(line))
+            weight = "font-weight:600;" if kind in ("job", "error") else ""
+            self.log_view.appendHtml(
+                f'<span style="color:{style.MUTED}">{stamp if i == 0 else "&nbsp;" * len(stamp)}</span>'
+                f'&nbsp;&nbsp;<span style="color:{colour};{weight}">{body}</span>')
+
+    def _end_step(self, at: float) -> None:
+        if self._step is None:
+            return
+        secs = max(0.0, at - self._step_at)
+        n = self._step_total
+        count = f"  ({n} page{'s' if n != 1 else ''})" if n else ""
+        self.log(f"{secs:6.1f} s   {self._step}{count}", "step")
+        self._step = None
+
+    def _finish_job(self, ok: bool) -> None:
+        self._end_step(self.task.ended_at)
+        secs = self.task.ended_at - self.task.started_at
+        if ok:
+            self.log(f"{self._job}: done in {secs:.1f} s", "done")
+        else:
+            self.log(f"{self._job}: stopped after {secs:.1f} s", "error")
+
+    # ----------------------------------------------------------------- state
 
     def _set_busy(self, busy: bool, what: str = "") -> None:
         has_project = self.recipe_path is not None
         for b in (self.preview_btn, self.build_btn, self.sheets_build_btn, self.sheets_master_btn,
-                  self.folder_btn, self.newest_btn):
+                  self.output_choose_btn, self.output_open_btn, self.newest_btn):
             b.setEnabled(has_project and not busy)
         for b in (self.sheets_pdf_btn, self.open_btn, self.project_box):
             b.setEnabled(not busy)
-        self.spinner.setVisible(busy)
+        self.tabs.setEnabled(not busy)
+        self.busy_panel.setVisible(busy)
         if busy:
             self.status_label.setText(what + "…")
+            self.busy_title.setText(what + "…")
+            self.busy_step.setText("Starting")
+            self.busy_bar.setRange(0, 0)  # moving bar until there is something to count
+            self.busy_time.setText("")
+            self._clock.start()
+            self._ticker.start()
+            if QApplication.overrideCursor() is None:
+                QApplication.setOverrideCursor(Qt.CursorShape.BusyCursor)
+        else:
+            self._ticker.stop()
+            while QApplication.overrideCursor() is not None:
+                QApplication.restoreOverrideCursor()
+
+    def _tick(self) -> None:
+        secs = self._clock.elapsed() // 1000
+        self.busy_time.setText(f"{secs // 60}:{secs % 60:02d}")
+
+    def _progress(self, step: str, done: int, total: int, at: float | None = None) -> None:
+        at = time.monotonic() if at is None else at
+        if step != self._step:
+            self._end_step(at)
+            self._step = step
+            self._step_at = at
+        self._step_total = total
+        self.busy_step.setText(step)
+        if total > 0:
+            self.busy_bar.setRange(0, total)
+            self.busy_bar.setValue(min(done + 1, total))
+            self.busy_bar.setFormat("page %v of %m")
+        else:
+            self.busy_bar.setRange(0, 0)
 
     def _start(self, what: str, fn: Callable, *args, then: Callable) -> bool:
         if self.task is not None:
             return False
+        self._job = what
+        self._step = None
         self.task = Task(fn, *args, parent=self)
-        self.task.succeeded.connect(then)
-        self.task.failed.connect(self._failed)
+        self.task.succeeded.connect(lambda result: (self._finish_job(True), then(result)))
+        self.task.failed.connect(lambda message: (self._finish_job(False), self._failed(message)))
+        self.task.progress.connect(self._progress)
         self.task.finished.connect(self._task_ended)
         self._set_busy(True, what)
-        self.log(what + "…")
+        self.log(what + "…", "job")
         self.task.start()
         return True
 
     def _failed(self, message: str) -> None:
-        self.log(message)
+        self.log(message, "error")
         self.status_label.setText(message.splitlines()[0])
 
     def _task_ended(self) -> None:
@@ -319,15 +502,15 @@ class MainWindow(QMainWindow):
     def _load_recent(self) -> None:
         self.project_box.blockSignals(True)
         self.project_box.clear()
+        if self.recipe_path is None:
+            self.project_box.addItem("Choose a project…", None)
         for folder in self.recent():
             try:
                 name = project_name(recipe_mod.find(folder))
             except DsetError:
                 name = Path(folder).name
             self.project_box.addItem(f"{name}    —    {folder}", folder)
-        if self.project_box.count() == 0:
-            self.project_box.addItem("(no recent projects)", None)
-        self.project_box.setCurrentIndex(0)
+        self.project_box.setCurrentIndex(0)  # the current project is always first once one is open
         self.project_box.blockSignals(False)
 
     def _recent_chosen(self, index: int) -> None:
@@ -358,9 +541,11 @@ class MainWindow(QMainWindow):
         self.pages_table.setRowCount(0)
         self.sheets_table.setRowCount(0)
         self.report = None
-        self.report_label.setText("No sheet check yet.")
-        self.sources_label.setText(str(rp))
+        self.plan = None
+        self.report_label.setText(NOT_CHECKED)
         self.log(f"Opened {rp}")
+        self._show_inputs()
+        self._refresh_output()
         self._set_busy(False)
         self.preview()
         return True
@@ -378,24 +563,74 @@ class MainWindow(QMainWindow):
     def check_sheets(self, master: bool = False) -> None:
         if self.recipe_path is not None:
             what = "Revit export" if master else "newest build"
-            self._start(f"Checking sheets of the {what}", do_sheets, self.recipe_path, master,
+            self._start(f"Checking the {what}", do_sheets, self.recipe_path, master,
                         then=self._show_report)
 
     def check_pdf(self, path: str | Path | None = None) -> None:
         if path is None:
             start = ""
             if self.recipe_path is not None:
-                out = self._output_folder()
-                start = str(out if out.is_dir() else self.recipe_path.parent)
-            path, _ = QFileDialog.getOpenFileName(self, "Check sheets of a PDF", start, "PDF files (*.pdf)")
+                try:
+                    out = self._output_folder()
+                    start = str(out if out.is_dir() else self.recipe_path.parent)
+                except DsetError:
+                    start = str(self.recipe_path.parent)
+            path, _ = QFileDialog.getOpenFileName(self, "Check the sheets of a PDF", start, "PDF files (*.pdf)")
             if not path:
                 return
-        self._start(f"Checking sheets of {Path(path).name}", do_sheets, Path(path), False,
+        self._start(f"Checking {Path(path).name}", do_sheets, Path(path), False,
                     then=self._show_report)
 
     def _output_folder(self) -> Path:
         r = recipe_mod.load(self.recipe_path)
         return r.output_path().parent
+
+    def _refresh_output(self) -> None:
+        try:
+            r = recipe_mod.load(self.recipe_path)
+        except DsetError as e:
+            self.output_label.setText(f"(recipe error: {e})")
+            self.next_label.setText("-")
+            self.newest_label.setText("-")
+            return
+        out = r.output_path()
+        self.output_label.setText(str(out.parent) + ("" if out.parent.is_dir() else "   (created by the first build)"))
+        self.next_label.setText(out.name)
+        outs = r.existing_outputs()
+        self.newest_label.setText(f"{outs[0].name}   ({_stamp(outs[0])})" if outs else "none yet")
+
+    def choose_output_folder(self, folder: str | Path | None = None) -> bool:
+        """Point the project's builds at another folder; the choice is saved in its recipe."""
+        if self.recipe_path is None or self.task is not None:
+            return False
+        try:
+            old = self._output_folder()
+        except DsetError as e:
+            self.log(f"ERROR: {e}")
+            return False
+        if folder is None:
+            start = old if old.is_dir() else self.recipe_path.parent
+            folder = QFileDialog.getExistingDirectory(self, "Choose the output folder", str(start))
+            if not folder:
+                return False
+        folder = Path(folder)
+        if os.path.normcase(str(folder.resolve())) == os.path.normcase(str(old.resolve())):
+            return False
+        before = recipe_mod.load(self.recipe_path).existing_outputs()
+        try:
+            r = recipe_mod.set_output_folder(self.recipe_path, folder)
+        except (DsetError, OSError) as e:
+            self.log(f"ERROR: could not change the output folder: {e}")
+            self.status_label.setText(str(e))
+            return False
+        self.log(f"Output folder set to {folder}  (saved in {r.path.name} as output: {r.output})")
+        if before:
+            self.log(f"note: the {len(before)} earlier build(s) in {old} stay there; "
+                     "'newest build' now looks in the new folder")
+        if self.plan is not None:  # only the output path changes; no need to read the PDFs again
+            self.plan.output = r.output_path()
+        self._refresh_output()
+        return True
 
     def open_output_folder(self) -> None:
         if self.recipe_path is None:
@@ -418,19 +653,60 @@ class MainWindow(QMainWindow):
 
     # ----------------------------------------------------------------- results
 
-    def _show_plan(self, p: Plan) -> None:
-        tints: dict[str, QColor | None] = {PRIMARY: None}
-        for name in p.docs:
-            if name not in tints:
-                tints[name] = TINTS[(len(tints) - 1) % len(TINTS)]
-
-        lines = []
-        for name, doc in p.docs.items():
+    def _show_inputs(self, p: Plan | None = None) -> None:
+        """The source PDFs: from the recipe straight away (finding each file), then with page
+        counts and sheet-number sources once a preview or build has read them."""
+        t = self.inputs_table
+        try:
+            r = p.recipe if p is not None else recipe_mod.load(self.recipe_path)
+        except DsetError as e:
+            self.inputs_hint.setText(f"The recipe can't be read: {e}")
+            self.inputs_hint.setVisible(True)
+            t.setVisible(False)
+            return
+        tints = source_tints(r)
+        outputs = set(r.existing_outputs())
+        rows = [(PRIMARY, r.primary, None)] + [(i.name, i.source, i.position) for i in r.inserts]
+        t.setRowCount(len(rows))
+        for row, (name, src, pos) in enumerate(rows):
             label = "Revit export" if name == PRIMARY else name
-            lines.append(f"{label}: {doc.path.name}  ({len(doc.info.pages)} pages, "
-                         f"sheet numbers from {doc.info.method})")
-        lines.append(f"Output: {p.output.name}")
-        self.sources_label.setText("\n".join(lines))
+            doc = p.docs.get(name) if p is not None else None
+            path, problem = (doc.path, None) if doc else (None, None)
+            if path is None:
+                try:
+                    path, _ = sources.resolve(src.file, r.base, src.pick, outputs, label)
+                except DsetError:
+                    problem = f"missing: nothing matches {src.file}"
+            cells = [_item(label, tints.get(name), bold=True)]
+            if path is not None:
+                folder = "project folder" if path.parent == r.base else str(path.parent)
+                cells += [_item(path.name, tip=f"{path}\nrecipe pattern: {src.file}"),
+                          _item(folder, colour=style.MUTED)]
+            else:
+                cells += [_item(problem, bold=True, colour=style.ERROR, tip=f"in {r.base}"), _item("")]
+            cells.append(_item("the backbone of the set" if pos is None else placement(pos), colour=style.MUTED))
+            if doc is not None:
+                total = len(doc.info.pages)
+                used = sum(1 for e in p.entries if e.source == name)
+                cells.append(_item(str(total) if used == total else f"{used} of {total}", right=True))
+                how = {"labels": "Revit page labels", "text": "title blocks", "none": "none found"}.get(
+                    doc.info.method, doc.info.method.replace("labels", "page labels"))
+                cells.append(_item(how, colour=style.WARN if doc.info.method == "none" else None))
+            else:
+                cells += [_item("…" if path is not None else "", right=True, colour=style.MUTED), _item("")]
+            cells.append(_item(_stamp(path) if path is not None else "", colour=style.MUTED))
+            for col, it in enumerate(cells):
+                t.setItem(row, col, it)
+        _fit_columns(t)
+        rows_h = sum(t.rowHeight(i) for i in range(t.rowCount()))
+        t.setFixedHeight(t.horizontalHeader().sizeHint().height() + rows_h + 2 * t.frameWidth() + 2)
+        t.setVisible(True)
+        self.inputs_hint.setVisible(False)
+
+    def _show_plan(self, p: Plan) -> None:
+        self.plan = p
+        self._show_inputs(p)
+        tints = source_tints(p.recipe)
 
         t = self.pages_table
         t.setUpdatesEnabled(False)
@@ -464,12 +740,13 @@ class MainWindow(QMainWindow):
     def _built(self, b: Built) -> None:
         self._show_plan(b.plan)
         size_mb = b.path.stat().st_size / 1e6
-        msg = f"Built {b.path.name}  ({len(b.plan.entries)} pages, {size_mb:.1f} MB, {b.seconds:.1f}s)"
-        self.log(msg)
+        msg = f"Built {b.path.name}  ({len(b.plan.entries)} pages, {size_mb:.1f} MB, {b.seconds:.1f} s)"
+        self.log(msg, "done")
+        self._refresh_output()
         if b.report is not None:
             self._show_report(b.report)
         elif b.report_error:
-            self.log(f"Sheet check of the build failed: {b.report_error}")
+            self.log(f"The check of the build failed: {b.report_error}", "error")
         self.status_label.setText(msg + ("" if b.report is None else f" — {self._report_summary(b.report)}"))
         if self.open_after.isChecked():
             self.opener(b.path)
@@ -499,16 +776,16 @@ class MainWindow(QMainWindow):
         _fit_columns(t)
         self._filter_report()
 
-        self.log(f"Sheet check of {rep.path.name}:")
+        self.log(f"Check of {rep.path.name}:")
         for n in rep.notes:
             self.log(f"  {n}")
         if rep.problems:
             for kind, items in rep.problems.items():
-                self.log(f"  {kind} ({len(items)}):")
+                self.log(f"  {kind} ({len(items)}):", "warn")
                 for it in items:
                     self.log(f"    - {it}")
         else:
-            self.log("  no discrepancies")
+            self.log("  no discrepancies", "done")
         self.status_label.setText(f"{rep.path.name}: {self._report_summary(rep)}")
         self.tabs.setCurrentIndex(1)
 
@@ -547,10 +824,9 @@ def run(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     app = QApplication.instance() or QApplication([sys.argv[0]])
     app.setApplicationName("dset")
+    style.apply(app)
     w = MainWindow()
     w.show()
-    if argv:
+    if argv:  # a project named on the command line; otherwise the user picks one
         w.open_project(argv[0])
-    elif w.recent():
-        w.open_project(w.recent()[0])
     return app.exec()

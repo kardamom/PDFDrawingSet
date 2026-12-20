@@ -42,9 +42,16 @@ Projects\
 .venv\Scripts\dset-gui                   # or dset-gui "Clients\123 Main St\Drawing Set"
 ```
 
-Open a project folder (or drop it, or its `.dset.yaml`, on the window); the last projects are remembered and
-the most recent one opens on start. **Preview** shows the page order, coloured by source. **Build** writes to
-`pdf_out\` and then checks the new build's sheets. The **Sheets** buttons check the newest build, the Revit
+The window starts empty: pick a project from the recent list, click **Open project…**, or drop a project
+folder (or its `.dset.yaml`) on the window. **Preview** shows the page order, coloured by source. **Build**
+writes to the output folder and then checks the new build's sheets. **Output folder: Choose…** picks where
+builds go and saves it in the recipe's `output:` line (relative to the project when inside it; the file name
+part is kept; comments are untouched); **Open** shows it in Explorer.
+
+**Input files** lists every source PDF as soon as a project opens: the file the recipe's pattern picks, its
+folder, where it goes in the set, and (after a preview) its page count and where its sheet numbers come from.
+A file the pattern can't find shows as missing. **Check output** compares the cover's Revit sheet index with
+the PDF bookmarks. The log at the bottom times each step of a preview or build. The **Sheets** buttons check the newest build, the Revit
 export, or any other PDF (dropping a PDF on the window does the same). Notes and warnings appear in the log at
 the bottom. Shortcuts: F5 preview, Ctrl+B build, Ctrl+O open.
 

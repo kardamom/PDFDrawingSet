@@ -4,6 +4,7 @@
 """The runner window, driven headless (Qt's offscreen platform). Skipped without PySide6."""
 
 import os
+import re
 import shutil
 import time
 from pathlib import Path
@@ -17,7 +18,9 @@ import pymupdf  # noqa: E402
 from PySide6.QtCore import QCoreApplication, QSettings  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from dset.gui.app import PROBLEM, MainWindow  # noqa: E402
+from dset.gui import style  # noqa: E402
+from dset.gui.app import NOT_CHECKED, PROBLEM, MainWindow, placement  # noqa: E402
+from dset.recipe import Anchor  # noqa: E402
 
 SAMPLE = Path(__file__).resolve().parents[1] / "test_projects" / "UA-Test Project-1.pdf"
 needs_sample = pytest.mark.skipif(not SAMPLE.is_file(), reason=f"sample project not found: {SAMPLE}")
@@ -35,7 +38,9 @@ inserts:
 
 @pytest.fixture(scope="module")
 def qapp():
-    return QApplication.instance() or QApplication([])
+    app = QApplication.instance() or QApplication([])
+    style.apply(app)
+    return app
 
 
 @pytest.fixture
@@ -97,8 +102,25 @@ def test_folder_without_recipe_is_refused(window, tmp_path):
 
 def test_buttons_start_disabled_until_a_project_is_open(window):
     for b in (window.preview_btn, window.build_btn, window.sheets_build_btn, window.sheets_master_btn,
-              window.folder_btn, window.newest_btn):
+              window.output_choose_btn, window.output_open_btn, window.newest_btn):
         assert not b.isEnabled()
+
+
+def test_starts_without_loading_a_recent_project(qapp, tmp_path):
+    folder = tmp_path / "Old Job"
+    folder.mkdir()
+    (folder / "OLD JOB.dset.yaml").write_text('primary: "*.pdf"\n', encoding="utf-8")
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    settings.setValue("recent", [str(folder)])
+    w = MainWindow(settings=settings)
+    try:
+        assert w.recipe_path is None and w.task is None
+        assert w.project_box.currentText() == "Choose a project…"
+        assert w.project_box.itemText(1).startswith("OLD JOB")
+        w._recent_chosen(0)  # the placeholder does nothing
+        assert w.recipe_path is None
+    finally:
+        w.close()
 
 
 # --------------------------------------------------------------------------- against the sample project
@@ -117,7 +139,7 @@ def test_open_runs_preview_and_colours_inserts(window, project):
     assert sheets[i - 1] == "A5.1" and sheets[i + 2] == "E1.0"
     assert sources[i] == "Structural" and sources[0] == "Revit export"
     assert t.item(i, 0).background().color() != t.item(0, 0).background().color()
-    assert "Smith (Structural).pdf" in window.sources_label.text()
+    assert column(window.inputs_table, 1) == ["123 MAIN ST.pdf", "Smith (Structural).pdf"]
     assert window.windowTitle().startswith("123 MAIN ST")
     assert window.recent() == [str(project)]
     assert window.project_box.itemText(0).startswith("123 MAIN ST")
@@ -190,3 +212,113 @@ def test_recipe_error_is_shown_not_raised(window, project):
     wait_idle(window)
     assert "ERROR: Structural: no file matches" in log_text(window)
     assert window.build_btn.isEnabled()  # fix the recipe and try again
+
+
+@needs_sample
+def test_choose_output_folder_saves_it_in_the_recipe(window, project, tmp_path):
+    window.open_project(project)
+    wait_idle(window)
+    assert window.output_label.text().startswith(str(project / "pdf_out"))
+    assert "created by the first build" in window.output_label.text()
+    assert window.project_box.currentText().startswith("123 MAIN ST")  # no placeholder once open
+
+    out = tmp_path / "Issued sets"
+    assert window.choose_output_folder(out)
+    assert window.task is None  # nothing is read again; only the output path changes
+    assert window.plan.output.parent == out.resolve()
+    assert window.next_label.text() == window.plan.output.name
+    recipe_text = (project / "123 MAIN ST.dset.yaml").read_text(encoding="utf-8")
+    assert f'output: "{out.resolve().as_posix()}/' in recipe_text
+    assert recipe_text.startswith("address: 123 MAIN ST")  # the rest is untouched
+    assert window.output_label.text().startswith(str(out.resolve()))
+    assert "Output folder set to" in log_text(window)
+
+    window.build()
+    wait_idle(window)
+    assert len(list(out.glob("*123 MAIN ST - COMBINED.pdf"))) == 1
+    assert not (project / "pdf_out").exists()
+    assert "created by the first build" not in window.output_label.text()
+    window.open_output_folder()
+    assert window.opened[-1] == out.resolve()
+
+
+@needs_sample
+def test_progress_panel_shows_while_working(window, project):
+    seen: list[tuple[str, int, int]] = []
+    shown = window._progress
+    window._progress = lambda *a: (seen.append(a), shown(*a))
+    window.open_project(project)
+    assert window.busy_panel.isVisibleTo(window)
+    assert not window.tabs.isEnabled()
+    assert window.busy_title.text().startswith("Preview of 123 MAIN ST")
+    wait_idle(window)
+    assert not window.busy_panel.isVisibleTo(window)
+    assert window.tabs.isEnabled()
+    steps = [a[0] for a in seen]
+    assert any(s.startswith("Reading the Revit export, 123 MAIN ST.pdf") for s in steps)
+    assert any(s.startswith("Reading the Structural set, Smith (Structural).pdf") for s in steps)
+
+    seen.clear()
+    window.build()
+    wait_idle(window)
+    steps = [a[0] for a in seen]
+    assert any(s.startswith("Saving ") for s in steps)
+    assert steps[-1].startswith("Checking the sheets of ")
+    assert QApplication.overrideCursor() is None
+
+
+def test_placement_in_words():
+    assert placement(Anchor("after", "A*")) == "after the last A*"
+    assert placement(Anchor("after", "A5.1")) == "after A5.1"
+    assert placement(Anchor("before", "S*")) == "before the first S*"
+    assert placement(Anchor("replace", "C-*")) == "replaces C-*"
+    assert placement(Anchor("after_page", 3)) == "after page 3"
+    assert placement(Anchor("end")) == "at the end"
+
+
+def test_tab_and_empty_check_message(window):
+    assert window.tabs.tabText(1) == "Check output"
+    assert window.report_label.text() == NOT_CHECKED
+    assert window.inputs_hint.isVisibleTo(window) and not window.inputs_table.isVisibleTo(window)
+
+
+@needs_sample
+def test_input_files_listed_before_and_after_reading(window, project):
+    window.open_project(project)
+    t = window.inputs_table
+    # Straight away, from the recipe: files found, not read yet.
+    assert column(t, 0) == ["Revit export", "Structural"]
+    assert column(t, 1) == ["123 MAIN ST.pdf", "Smith (Structural).pdf"]
+    assert column(t, 2) == ["project folder", "project folder"]
+    assert column(t, 3) == ["the backbone of the set", "after the last A*"]
+    assert column(t, 4) == ["…", "…"]
+    wait_idle(window)
+    assert column(t, 4) == ["23", "2"]
+    assert column(t, 5) == ["Revit page labels", "bookmarks"]
+    assert t.item(1, 0).background().color() == window.pages_table.item(21, 0).background().color()
+
+
+@needs_sample
+def test_missing_input_file_is_shown(window, project):
+    (project / "Smith (Structural).pdf").unlink()
+    window.open_project(project)
+    t = window.inputs_table
+    assert t.item(1, 1).text() == "missing: nothing matches *(Structural).pdf"
+    wait_idle(window)
+    assert "no file matches" in log_text(window)
+
+
+@needs_sample
+def test_log_times_each_step(window, project):
+    window.open_project(project)
+    wait_idle(window)
+    text = log_text(window).replace("\xa0", " ")
+    assert "Preview of 123 MAIN ST…" in text
+    assert re.search(r"\d+\.\d s   Reading the Revit export, 123 MAIN ST\.pdf", text)
+    assert re.search(r"\d+\.\d s   Reading the Structural set, Smith \(Structural\)\.pdf", text)
+    assert re.search(r"Preview of 123 MAIN ST: done in \d+\.\d s", text)
+    window.build()
+    wait_idle(window)
+    text = log_text(window).replace("\xa0", " ")
+    assert re.search(r"\d+\.\d s   Saving ", text)
+    assert re.search(r"Building 123 MAIN ST: done in \d+\.\d s", text)

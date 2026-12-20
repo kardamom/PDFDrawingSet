@@ -178,12 +178,18 @@ def _from_bookmarks(pdf: pikepdf.Pdf, entries) -> list[tuple[str | None, str]] |
     return out
 
 
-def _from_text(path: Path) -> list[tuple[str | None, str]]:
+def _from_text(path: Path, progress=None, only: list[int] | None = None) -> list[tuple[str | None, str]]:
+    """Sheet numbers from the title-block corner of each page (slow: the text has to be laid out).
+    With `only`, just those pages are read; the others come back empty."""
     import pymupdf
 
-    out: list[tuple[str | None, str]] = []
     with pymupdf.open(path) as doc:
-        for page in doc:
+        todo = range(len(doc)) if only is None else only
+        out: list[tuple[str | None, str]] = [(None, "")] * len(doc)
+        for k, i in enumerate(todo):
+            if progress:
+                progress("reading sheet numbers from the title blocks", k, len(todo))
+            page = doc[i]
             r = page.rect
             corner = pymupdf.Rect(r.x0 + r.width * 0.80, r.y0 + r.height * 0.80, r.x1, r.y1)
             best: tuple[float, str] | None = None
@@ -193,7 +199,7 @@ def _from_text(path: Path) -> list[tuple[str | None, str]]:
                         for word in span.get("text", "").split():
                             if _WORD_RE.match(word) and (best is None or span["size"] > best[0]):
                                 best = (span["size"], word)
-            out.append((best[1], best[1]) if best else (None, ""))
+            out[i] = (best[1], best[1]) if best else (None, "")
     return out
 
 
@@ -207,7 +213,8 @@ def _score(cands) -> int:
     return len(ids)
 
 
-def inspect(path: Path, method: str = "auto", pdf: pikepdf.Pdf | None = None) -> DocInfo:
+def inspect(path: Path, method: str = "auto", pdf: pikepdf.Pdf | None = None, progress=None) -> DocInfo:
+    """progress(step, done, total), if given, is told about the slow title-block text pass."""
     if method not in METHODS:
         raise ValueError(f"unknown sheet_ids method {method!r}; use one of {', '.join(METHODS)}")
     own = pdf is None
@@ -225,14 +232,28 @@ def inspect(path: Path, method: str = "auto", pdf: pikepdf.Pdf | None = None) ->
         elif method == "bookmarks":
             cands = _from_bookmarks(pdf, entries)
         elif method == "text":
-            cands = _from_text(path)
+            cands = _from_text(path, progress)
         elif method == "auto":
             options = [("labels", _from_labels(pdf)), ("bookmarks", _from_bookmarks(pdf, entries))]
             best_name, best = max(options, key=lambda o: _score(o[1]))
-            if _score(best) < n:
-                text = _from_text(path)
+            if _score(best) <= 0:
+                text = _from_text(path, progress)
                 if _score(text) > _score(best):
                     best_name, best = "text", text
+            elif _score(best) < n:
+                # Read title blocks only where the labels/bookmarks have no number, and fill those
+                # gaps — never with a number another page already has.
+                gaps = [i for i, (sid, _) in enumerate(best) if not sid]
+                text = _from_text(path, progress, only=gaps)
+                used_ids = {sid.upper() for sid, _ in best if sid}
+                filled = list(best)
+                for i in gaps:
+                    sid = text[i][0]
+                    if sid and sid.upper() not in used_ids:
+                        filled[i] = text[i]
+                        used_ids.add(sid.upper())
+                if filled != best:
+                    best_name, best = f"{best_name} + title blocks", filled
             if _score(best) > 0:
                 used, cands = best_name, best
         if cands is None:

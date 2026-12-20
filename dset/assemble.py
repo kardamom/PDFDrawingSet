@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
+from typing import Callable
 
 import pikepdf
 
@@ -20,6 +21,13 @@ from . import DsetError, sheets, sources
 from .recipe import Anchor, Recipe, select_pages
 
 PRIMARY = "primary"
+
+# progress(step, done, total): what a long job is doing; total 0 means it can't be counted.
+Progress = Callable[[str, int, int], None]
+
+
+def _quiet(step: str, done: int, total: int) -> None:
+    pass
 
 
 @dataclass
@@ -116,7 +124,9 @@ def _place(entries: list[Entry], anchor: Anchor, new: list[Entry], name: str,
     return entries[:at] + new + entries[at:], removed, warnings
 
 
-def plan(recipe: Recipe, when: datetime | None = None) -> Plan:
+def plan(recipe: Recipe, when: datetime | None = None, progress: Progress | None = None) -> Plan:
+    """progress(step, done, total), if given, is told what is being read (total 0 = no count)."""
+    progress = progress or _quiet
     output = recipe.output_path(when)
     exclude_outputs = {output}
     out_glob = recipe.output_glob()
@@ -130,8 +140,11 @@ def plan(recipe: Recipe, when: datetime | None = None) -> Plan:
     def load(name: str, src) -> SourceDoc:
         path, n = sources.resolve(src.file, recipe.base, src.pick, exclude_outputs, name)
         notes.extend(n)
+        what = f"Reading the {'Revit export' if name == PRIMARY else name + ' set'}, {path.name}"
+        progress(what, 0, 0)
         try:
-            info = sheets.inspect(path, src.sheet_ids)
+            info = sheets.inspect(path, src.sheet_ids,
+                                  progress=lambda step, i, total: progress(f"{what}: {step}", i, total))
         except pikepdf.PasswordError:
             raise DsetError(f"{name}: {path.name} is password-protected")
         except pikepdf.PdfError as e:
@@ -161,6 +174,7 @@ def plan(recipe: Recipe, when: datetime | None = None) -> Plan:
             notes.append(f"{ins.name}: has form/signature fields; they will be flattened so they stay visible")
 
     if recipe.options.names_from_index:
+        progress("Reading the Revit sheet index on the cover", 0, 0)
         _names_from_index(prim.path, entries, notes)
 
     # Duplicate sheet numbers in the final set usually mean a placeholder wasn't replaced.
@@ -275,9 +289,11 @@ def display_title(e: Entry) -> str:
 # --------------------------------------------------------------------------- building
 
 
-def build(p: Plan) -> Path:
+def build(p: Plan, progress: Progress | None = None) -> Path:
+    progress = progress or _quiet
     opened: dict[str, pikepdf.Pdf] = {}
     try:
+        progress("Opening the source PDFs", 0, 0)
         for name, doc in p.docs.items():
             opened[name] = pikepdf.open(doc.path)
         out = opened[PRIMARY]
@@ -292,6 +308,7 @@ def build(p: Plan) -> Path:
         old_pages = list(out.pages)
         removed_ids = {id(old_pages[e.page_index].obj): e for e in p.removed}
 
+        progress(f"Arranging {len(p.entries)} pages", 0, 0)
         del out.pages[:]
         new_pages: list[pikepdf.Page] = []
         for e in p.entries:
@@ -306,6 +323,7 @@ def build(p: Plan) -> Path:
         _write_outline(out, p, new_pages)
         _write_page_labels(out, p)
 
+        progress(f"Saving {p.output.name}", 0, 0)
         _atomic_save(out, p.output)
     finally:
         for pdf in opened.values():

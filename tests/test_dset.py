@@ -283,3 +283,53 @@ def test_purge(job, capsys):
     assert main(["purge", str(job), "--keep", "2", "--yes"]) == 0
     assert sorted(p.name for p in out_dir.iterdir()) == sorted(names[2:] + ["unrelated.pdf"])
     assert main(["purge", str(r), "--keep", "0"]) == 1
+
+
+
+def test_title_block_pass_reports_page_progress(tmp_path):
+    import pymupdf
+
+    from dset import sheets
+
+    path = tmp_path / "set.pdf"
+    doc = pymupdf.open()
+    for sid in ("A1.0", "A2.0", "A3.0"):
+        page = doc.new_page(width=2592, height=1728)
+        page.insert_text((2400, 1680), sid, fontsize=36)
+    doc.save(path)
+    calls = []
+    info = sheets.inspect(path, "text", progress=lambda *a: calls.append(a))
+    assert [p.sheet_id for p in info.pages] == ["A1.0", "A2.0", "A3.0"]
+    assert [(d, t) for _, d, t in calls] == [(0, 3), (1, 3), (2, 3)]
+
+
+def _stamp_corner(path: Path, texts: dict[int, str]) -> Path:
+    """Write a sheet number in the title-block corner of the given pages (0-based)."""
+    import pymupdf
+
+    out = path.with_name("stamped-" + path.name)
+    with pymupdf.open(path) as doc:
+        for i, text in texts.items():
+            r = doc[i].rect
+            doc[i].insert_text((r.width - 150, r.height - 40), text, fontsize=36)
+        doc.save(out)
+    return out
+
+
+def test_title_blocks_are_read_only_where_labels_have_no_number(tmp_path):
+    src = make_pdf(tmp_path / "set.pdf", "A", ["A1.0", "A2.0", None, "A4.0"])
+    # Page 1's corner disagrees with its label; the label wins because labelled pages aren't read.
+    path = _stamp_corner(src, {0: "Z9.9", 2: "A3.0"})
+    calls = []
+    info = sheets.inspect(path, progress=lambda *a: calls.append(a))
+    assert info.ids() == ["A1.0", "A2.0", "A3.0", "A4.0"]
+    assert info.method == "labels + title blocks"
+    assert [(d, t) for _, d, t in calls] == [(0, 1)]  # one page read, not four
+
+
+def test_title_block_number_already_in_the_set_is_not_used(tmp_path):
+    src = make_pdf(tmp_path / "set.pdf", "A", ["A1.0", "A2.0", None, "A4.0"])
+    path = _stamp_corner(src, {2: "A2.0"})
+    info = sheets.inspect(path)
+    assert info.ids() == ["A1.0", "A2.0", None, "A4.0"]
+    assert info.method == "labels"

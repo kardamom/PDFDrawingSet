@@ -245,9 +245,9 @@ Performance target: a 200-sheet set with 4–6 consultant files builds in under 
 - `new` command; single-exe packaging.
 
 **Phase 3 — GUI**
-- *Stage 1, runner window* ✅ *built 2026-12-19* (`dset-gui`, `dset/gui/`): open a project folder (picker, recent list, or drop), Preview, Build (then checks the new build's sheets), Sheets of the newest build / Revit export / any PDF, open output folder / newest build. Page order coloured by source; sheet check with problem rows highlighted and a "problems only" filter; message log. Jobs run on a background thread. Recipes are not edited yet.
+- *Stage 1, runner window* ✅ *built 2026-12-19* (`dset-gui`, `dset/gui/`): starts with no project; open one (picker, recent list, or drop), Preview, Build (then checks the new build's sheets), Sheets of the newest build / Revit export / any PDF, open output folder / newest build; choose the output folder (written into the recipe's `output:` line, one line edited in place so comments survive). Page order coloured by source; sheet check with problem rows highlighted and a "problems only" filter; message log. Jobs run on a background thread. Recipes are not edited yet.
 - Stage 2: packaging (PyInstaller), shortcut, `.dset.yaml` file association.
-- Stage 3: recipe editing per §6 (inserts, anchors from detected sheet numbers, page ranges, newer-than-last-build badges).
+- Stage 3: recipe editing per §6 (consultant file locations, inserts, anchors from detected sheet numbers, page ranges, newer-than-last-build badges).
 - Stage 4: thumbnails, drag-to-reorder in the preview, change summary.
 
 **Phase 4 — Nice-to-haves (as needed)**
@@ -279,7 +279,7 @@ Performance target: a 200-sheet set with 4–6 consultant files builds in under 
 
 **Learned from the first real project's files (2026-11-13)**
 
-- Revit writes a **page label** per sheet (`"A0.0 - TITLE SHEET…"`), more reliable than bookmarks, which use named destinations and can dangle. Sheet detection order is therefore labels → bookmarks → title-block text.
+- Revit writes a **page label** per sheet (`"A0.0 - TITLE SHEET…"`), more reliable than bookmarks, which use named destinations and can dangle. Sheet detection order is therefore labels → bookmarks → title-block text. Reading title-block text is slow (about a quarter of a second per sheet), so when labels or bookmarks number most pages, only the pages they leave unnumbered are read, and a number found there is used only if no other page has it (2026-12-20: an 83-sheet Revit export with one unlabelled sheet went from ~21 s to ~0.1 s, with the same results on real projects).
 - The Revit set *does* contain consultant sheets: civil was placed in Revit as images of an older set. So `replace` (with a pattern, e.g. `replace: "C-*"`) moved into Phase 1, and Revit's sheet hyperlinks to replaced sheets are re-pointed to the consultant page with the same sheet number.
 - Consultant bookmarks can't be trusted (the structural PDF had 261 bookmarks, mostly broken, several pointing to the wrong page). The tool rebuilds the outline from scratch: one bookmark per output page, and page labels to match.
 - Sheet anchors accept patterns: `after: "A*"` = after the last A-sheet, so adding sheets doesn't require editing the recipe.

@@ -184,6 +184,68 @@ def sheets_target(arg: str | Path, master: bool = False) -> Path:
     return r.master_path() if master else r.newest_output()
 
 
+# --------------------------------------------------------------------------- editing a recipe in place
+#
+# Changes are made to the recipe's text, one line at a time, so the user's comments and layout
+# survive. After writing, the recipe is loaded again; if that fails the original text is restored.
+
+_OUTPUT_LINE = re.compile(
+    r"""^output:[ \t]*(?P<value>"(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*'|[^#\r\n]*?)(?P<comment>[ \t]+\#[^\r\n]*)?[ \t]*(?=\r?$)""",
+    re.M)
+
+
+def _yaml_quote(s: str) -> str:
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _rewrite(path: Path, text: str) -> "Recipe":
+    original = path.read_bytes()
+    path.write_bytes(text.encode("utf-8"))
+    try:
+        return load(path)
+    except DsetError:
+        path.write_bytes(original)
+        raise
+
+
+def set_output_folder(path: str | Path, folder: str | Path) -> "Recipe":
+    """Point the recipe's output at `folder`, keeping the file-name template.
+
+    The folder is stored relative to the recipe when it is inside the project folder, otherwise
+    as an absolute path. Returns the reloaded recipe."""
+    r = load(path)
+    folder = Path(folder).resolve()
+    try:
+        where = folder.relative_to(r.base.resolve()).as_posix()
+    except ValueError:
+        where = folder.as_posix()
+    where = where.replace("{", "{{").replace("}", "}}")  # literal braces in a folder name
+    name = re.split(r"[\\/]", r.output)[-1]
+    template = name if where in ("", ".") else f"{where}/{name}"
+    line = f"output: {_yaml_quote(template)}"
+
+    with open(r.path, encoding="utf-8", newline="") as f:
+        text = f.read()
+    nl = "\r\n" if "\r\n" in text else "\n"
+    m = _OUTPUT_LINE.search(text)
+    if m:
+        value = m.group("value").strip()
+        if not value or value[0] in "|>":
+            raise DsetError(f"{r.path.name}: 'output:' spans several lines; change it by hand")
+        text = text[:m.start()] + line + (m.group("comment") or "") + text[m.end():]
+    else:
+        anchor = re.search(r"^address:[^\r\n]*\r?\n?", text, re.M)
+        if anchor:
+            at = anchor.end()
+            prefix = "" if text[:at].endswith("\n") else nl
+            text = text[:at] + prefix + line + nl + text[at:]
+        else:
+            anchor = re.search(r"^primary:", text, re.M)
+            at = anchor.start() if anchor else 0
+            text = text[:at] + line + nl + nl + text[at:]
+    return _rewrite(r.path, text)
+
+
 def load(path: str | Path) -> Recipe:
     path = find(path)
     try:
