@@ -259,7 +259,7 @@ class MainWindow(QMainWindow):
         self._step_total = 0
         self._step_at = 0.0
 
-        self.setWindowTitle(f"Drawing Set Builder {__version__}")
+        self.setWindowTitle(f"PDF Drawing Set {__version__}")
         self.setAcceptDrops(True)
         self._build_ui()
         self._load_recent()
@@ -501,7 +501,7 @@ class MainWindow(QMainWindow):
         outer.addStretch(1)
 
         col.addStretch(1)
-        head = _label("Drawing Set Builder", "title")
+        head = _label("PDF Drawing Set", "title")
         f = head.font()
         f.setPointSizeF(f.pointSizeF() * 1.8)
         head.setFont(f)
@@ -752,7 +752,7 @@ class MainWindow(QMainWindow):
 
     def _show_title(self) -> None:
         if self.recipe_path is not None:
-            self.setWindowTitle(f"{project_name(self.recipe_path)} — Drawing Set Builder {__version__}")
+            self.setWindowTitle(f"{project_name(self.recipe_path)} — PDF Drawing Set {__version__}")
 
     def open_project(self, path: str | Path) -> bool:
         if self.task is not None:

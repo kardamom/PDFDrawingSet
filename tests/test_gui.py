@@ -141,7 +141,7 @@ def test_open_runs_preview_and_colours_inserts(window, project):
     assert sources[i] == "Structural" and sources[0] == "Revit export"
     assert t.item(i, 0).background().color() != t.item(0, 0).background().color()
     assert column(window.inputs_table, 1) == ["123 MAIN ST.pdf", "Smith (Structural).pdf"]
-    assert window.windowTitle().startswith("123 MAIN ST — Drawing Set Builder")
+    assert window.windowTitle().startswith("123 MAIN ST — PDF Drawing Set")
     assert window.recent() == [str(project / '123 MAIN ST.dset.yaml')]
     assert window.project_box.itemText(0) == f"123 MAIN ST    —    {project / '123 MAIN ST.dset.yaml'}"
 
@@ -524,7 +524,7 @@ def test_project_settings(window, project):
     assert window.edit_settings()
     wait_idle(window)
     assert "name: Smith Residence" in recipe_text(project)
-    assert window.windowTitle().startswith("Smith Residence — Drawing Set Builder")
+    assert window.windowTitle().startswith("Smith Residence — PDF Drawing Set")
     assert window.project_box.itemText(0).startswith("Smith Residence    —    ")
 
     # Moving the recipe: the window follows it, and the old folder leaves the recent list.
