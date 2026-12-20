@@ -36,8 +36,7 @@ from . import style
 
 MAX_RECENT = 10
 INK = QColor(style.TEXT)  # text on tinted rows
-TINTS = [QColor(c) for c in style.TINTS]
-PROBLEM = QColor(style.PROBLEM)
+PROBLEM = style.qcolor(style.PROBLEM)
 NOT_CHECKED = ("Nothing checked yet. Build the set, or use one of the Sheets buttons, to compare the "
                "cover's Revit sheet index with the PDF bookmarks.")
 
@@ -134,10 +133,14 @@ def placement(a: Anchor) -> str:
 
 
 def source_tints(r: Recipe) -> dict[str, QColor | None]:
-    """The colour each source gets in the tables: none for the Revit export, then one per insert."""
-    tints: dict[str, QColor | None] = {PRIMARY: None}
-    for i, ins in enumerate(r.inserts):
-        tints[ins.name] = TINTS[i % len(TINTS)]
+    """The colour each source gets in the tables, by name; set in style.py (SOURCE COLOURS)."""
+    revit = style.REVIT_EXPORT_COLOUR
+    tints: dict[str, QColor | None] = {PRIMARY: style.qcolor(revit) if revit else None}
+    others = 0
+    for ins in r.inserts:
+        tints[ins.name] = style.qcolor(style.consultant_colour(ins.name, others))
+        if not style.is_listed(ins.name):
+            others += 1
     return tints
 
 

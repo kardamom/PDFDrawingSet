@@ -340,3 +340,22 @@ def test_input_files_never_need_scrollbars(window, project):
     assert t.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
     assert t.verticalScrollBar().maximum() == 0  # nothing hidden below
     assert t.viewport().height() >= t.verticalHeader().length()
+
+
+def test_consultant_colours_go_by_name():
+    c = style.CONSULTANT_COLOURS
+    assert style.consultant_colour("Civil") == c["Civil"]
+    assert style.consultant_colour("structural") == c["Structural"]
+    assert style.consultant_colour("Civil Plans") == c["Civil"]
+    assert style.consultant_colour("Title 24") == c["Title 24"]
+    others = style.OTHER_CONSULTANT_COLOURS
+    assert style.consultant_colour("Arborist", 0) == others[0]
+    assert style.consultant_colour("Geotech", 1) == others[1]
+
+
+def test_colours_can_be_transparent_in_css_order():
+    c = style.qcolor("#ff8c1a40")
+    assert (c.red(), c.green(), c.blue(), c.alpha()) == (0xff, 0x8c, 0x1a, 0x40)
+    assert style.qcolor("#4a3214").alpha() == 255
+    with pytest.raises(ValueError, match="not a colour"):
+        style.qcolor("HIGH#f99d1b")

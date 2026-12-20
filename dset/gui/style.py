@@ -23,9 +23,34 @@ TEXT = "#e8e8e8"
 MUTED = "#9a9a9a"
 DISABLED = "#6a6a6a"
 
-# Per-source row colours (dark, so light text stays readable) and the problem colour.
-TINTS = ["#4a3214", "#1f3a4a", "#2f4220", "#45243f", "#1f4240", "#4a2a1f", "#33284a", "#3d3d1a"]
-PROBLEM = "#6b2020"
+# ===========================================================================================
+# SOURCE COLOURS: the background of each source's rows in Page order and of its name in
+# Input files. Change the "#rrggbb" values here. Keep them dark: the text on them is light.
+# For transparency add two digits at the end, "#rrggbbaa": ff = solid, 80 = half, 00 = invisible
+# (the table's dark grey shows through), e.g. "#ff8c1a40" is a faint orange.
+# -------------------------------------------------------------------------------------------
+
+REVIT_EXPORT_COLOUR = None    # the core set; None = no colour, or a "#rrggbb" string
+
+# Matched to the insert's `name:` in the recipe, ignoring case. A name that isn't listed exactly
+# uses the first entry whose name it contains ("Civil Plans" -> Civil). Add consultants freely.
+CONSULTANT_COLOURS = {
+    "Civil":       "#ae522430",   
+    "Structural":  "#006eb830",  
+    "Title 24":    "#00978d30",   
+    "Survey":      "#45243f",   # plum
+    "Landscape":   "#1f4240",   # teal
+    "Mechanical":  "#4a2a1f",   # rust
+    "Electrical":  "#33284a",   # violet
+    "Plumbing":    "#3d3d1a",   # khaki
+}
+
+# Consultants matching none of the above get these, in recipe order.
+OTHER_CONSULTANT_COLOURS = ["#3a3a3a", "#2f2f45", "#452f2f", "#2f452f"]
+
+# Check output: rows that disagree between the Revit sheet index and the PDF bookmarks.
+PROBLEM = "#f15a3080"
+# ===========================================================================================
 WARN = "#ffb347"
 ERROR = "#ff6b5a"
 OK = "#8fcf6a"
@@ -92,6 +117,35 @@ QStatusBar {{ background: {BLACK}; color: #bdbdbd; }}
 QToolTip {{ background: {FIELD}; color: {TEXT}; border: 1px solid {ORANGE}; }}
 QSplitter::handle {{ background: {BG}; }}
 """
+
+
+def qcolor(value: str) -> QColor:
+    """A colour from "#rrggbb" or "#rrggbbaa" (alpha last, as in CSS; Qt itself wants it first)."""
+    v = value.strip()
+    if len(v) == 9 and v.startswith("#"):
+        v = "#" + v[7:9] + v[1:7]
+    c = QColor(v)
+    if not c.isValid():
+        raise ValueError(f"style.py: {value!r} is not a colour; use \"#rrggbb\" or \"#rrggbbaa\"")
+    return c
+
+
+def consultant_colour(name: str, others_used: int = 0) -> str:
+    """The colour for an insert called `name` (see CONSULTANT_COLOURS); `others_used` counts the
+    unlisted consultants before it, to pick from OTHER_CONSULTANT_COLOURS."""
+    key = name.strip().casefold()
+    for listed, colour in CONSULTANT_COLOURS.items():
+        if listed.casefold() == key:
+            return colour
+    for listed, colour in CONSULTANT_COLOURS.items():
+        if listed.casefold() in key:
+            return colour
+    return OTHER_CONSULTANT_COLOURS[others_used % len(OTHER_CONSULTANT_COLOURS)]
+
+
+def is_listed(name: str) -> bool:
+    key = name.strip().casefold()
+    return any(listed.casefold() in key for listed in CONSULTANT_COLOURS)
 
 
 def apply(app: QApplication) -> None:
