@@ -17,7 +17,7 @@ from typing import Callable
 
 import pikepdf
 
-from . import DsetError, sheets, sources
+from . import DsetError, freshness, sheets, sources
 from .recipe import Anchor, Recipe, select_pages
 
 PRIMARY = "primary"
@@ -322,6 +322,9 @@ def build(p: Plan, progress: Progress | None = None) -> Path:
         _fix_named_dests(out, old_pages, p, new_pages)
         _write_outline(out, p, new_pages)
         _write_page_labels(out, p)
+
+        # What went in, so the next build can tell new, unchanged and older inputs apart.
+        out.docinfo[freshness.KEY] = freshness.record({n: d.path for n, d in p.docs.items()})
 
         progress(f"Saving {p.output.name}", 0, 0)
         _atomic_save(out, p.output)

@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from .. import DsetError, __version__, recipe as recipe_mod, recipe_edit, sources
+from .. import DsetError, __version__, freshness, recipe as recipe_mod, recipe_edit, sources
 from ..assemble import PRIMARY, Plan, build, display_title, plan
 from ..recipe import Anchor, Recipe
 from ..sheetindex import Report, compare
@@ -138,6 +138,25 @@ def source_tints(r: Recipe) -> dict[str, QColor | None]:
 
 def _stamp(path: Path) -> str:
     return datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+
+
+def _fresh_item(f) -> QTableWidgetItem:
+    """Input files' "Since last build" cell: new / unchanged / OLDER, plus warnings."""
+    if f is None:
+        return _item("")
+    words = {"new": "new", "unchanged": "unchanged", "older": "OLDER", "": ""}[f.status]
+    extra = (["being written?"] if f.writing else []) + (["newer file nearby"] if f.newer else [])
+    text = "  ·  ".join([w for w in [words] if w] + extra)
+    if f.status == "older" or f.newer:
+        colour = style.ERROR
+    elif f.writing:
+        colour = style.WARN
+    elif f.status == "new":
+        colour = style.ORANGE
+    else:
+        colour = style.MUTED
+    tip = "\n".join([f.detail] + [w for w in f.warnings if w != f.detail]) or None
+    return _item(text, bold=f.status in ("new", "older") or bool(extra), colour=colour, tip=tip)
 
 
 def _item(text, tint: QColor | None = None, bold: bool = False, right: bool = False,
@@ -265,6 +284,12 @@ class MainWindow(QMainWindow):
         self.open_after.toggled.connect(lambda on: self.settings.setValue("open_after", on))
         for w in (self.preview_btn, self.build_btn, self.open_after):
             acts.addWidget(w)
+        acts.addSpacing(16)
+        # Stale-file warnings, from Input files' "Since last build" column: one line, details on hover.
+        self.stale_label = QLabel("")
+        self.stale_label.setStyleSheet(f"color: {style.ERROR}; font-weight: bold;")
+        self.stale_label.setVisible(False)
+        acts.addWidget(self.stale_label)
         acts.addStretch(1)
         v.addLayout(acts)
 
@@ -275,7 +300,7 @@ class MainWindow(QMainWindow):
                                   "folder on this window, or start one with New project….", "muted")
         iv.addWidget(self.inputs_hint)
         self.inputs_table = _table(["Source", "File", "Folder", "Placement", "Pages", "Sheet numbers from",
-                                    "Modified"], stretch=1)
+                                    "Modified", "Since last build"], stretch=1)
         # Always tall enough for every file: no scrollbars; long names are shortened in the middle
         # (the full path is in the tooltip).
         self.inputs_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -600,6 +625,8 @@ class MainWindow(QMainWindow):
         self.recipe_path = rp
         self._revit_file = None
         self._check_auto = True
+        self._fresh = {}
+        self._show_stale()
         self._remember(rp.parent)
         self._show_title()
         self.pages_table.setRowCount(0)
@@ -619,7 +646,28 @@ class MainWindow(QMainWindow):
             self._start(f"Preview of {project_name(self.recipe_path)}", do_preview, self.recipe_path,
                         then=self._show_plan)
 
+    def _show_stale(self) -> None:
+        lines = [f"{'Revit export' if n == PRIMARY else n}: {w}" for n, f in self._fresh.items() for w in f.warnings]
+        names = sorted({("Revit export" if n == PRIMARY else n) for n, f in self._fresh.items() if f.warnings})
+        if lines:
+            self.stale_label.setText(f"⚠  Check {', '.join(names)}: it may not be the file you meant"
+                                     if len(names) == 1 else
+                                     f"⚠  Check {len(names)} input files: they may not be the files you meant")
+            self.stale_label.setToolTip("\n".join(lines) + "\n\nSee Since last build in Input files.")
+        self.stale_label.setVisible(bool(lines))
+
+    def _stale_warnings(self) -> list[str]:
+        try:
+            fresh = freshness.check(recipe_mod.load(self.recipe_path))
+        except Exception:
+            return []
+        return [f"{'Revit export' if n == PRIMARY else n}: {w}" for n, f in fresh.items() for w in f.warnings]
+
     def build(self) -> None:
+        if self.recipe_path is None or self.task is not None:
+            return
+        for w in self._stale_warnings():  # no question: the warning line by Build already says so
+            self.log(f"WARNING: {w}", "warn")
         if self.recipe_path is not None:
             self._start(f"Building {project_name(self.recipe_path)}", do_build, self.recipe_path,
                         then=self._built)
@@ -694,6 +742,7 @@ class MainWindow(QMainWindow):
         return r.output_path().parent
 
     _has_last_build = False
+    _fresh: dict = {}
     _last_build_name: str | None = None
     _check_auto = True  # the Check list follows the best choice until the user picks one
     _revit_file: str | None = None
@@ -944,6 +993,22 @@ class MainWindow(QMainWindow):
         tints = source_tints(r)
         outputs = set(r.existing_outputs())
         rows = [(PRIMARY, r.primary, None)] + [(i.name, i.source, i.position) for i in r.inserts]
+        found: dict[str, Path] = {}
+        for name, src, _pos in rows:
+            doc = p.docs.get(name) if p is not None else None
+            if doc is not None:
+                found[name] = doc.path
+            else:
+                try:
+                    found[name], _ = sources.resolve(src.file, r.base, src.pick, outputs, name)
+                except DsetError:
+                    pass
+        try:
+            self._fresh = freshness.check(r, found)
+        except Exception as e:  # never let a freshness check stop the window showing the inputs
+            self._fresh = {}
+            self.log(f"Couldn't check whether the inputs are new: {e}", "warn")
+        self._show_stale()
         t.setRowCount(len(rows))
         for row, (name, src, pos) in enumerate(rows):
             label = "Revit export" if name == PRIMARY else name
@@ -974,6 +1039,7 @@ class MainWindow(QMainWindow):
             else:
                 cells += [_item("…" if path is not None else "", right=True, colour=style.MUTED), _item("")]
             cells.append(_item(_stamp(path) if path is not None else "", colour=style.MUTED))
+            cells.append(_fresh_item(self._fresh.get(name)))
             for col, it in enumerate(cells):
                 t.setItem(row, col, it)
         _fit_columns(t)
@@ -991,6 +1057,10 @@ class MainWindow(QMainWindow):
     def _show_plan(self, p: Plan) -> None:
         self.plan = p
         self._show_inputs(p)
+        for name, f in self._fresh.items():
+            label = "Revit export" if name == PRIMARY else name
+            for w in f.warnings:
+                self.log(f"WARNING: {label}: {w}", "warn")
         tints = source_tints(p.recipe)
 
         t = self.pages_table

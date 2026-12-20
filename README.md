@@ -50,7 +50,7 @@ part is kept; comments are untouched); **Open** shows it in Explorer.
 
 **Input files** lists every source PDF as soon as a project opens: the file the recipe's pattern picks, its
 folder, where it goes in the set, and (after a preview) its page count and where its sheet numbers come from.
-A file the pattern can't find shows as missing. **Check output** compares the cover's Revit sheet index with
+A file the pattern can't find shows as missing. **Since last build** says whether each file is *new*, *unchanged* or *OLDER* than the one the last build used (each build records its inputs in the PDF's own metadata), and warns when a file was modified moments ago (*being written?*) or a newer PDF matching its name sits in its folder, the project folder or up to two folders above (*newer file nearby*). A red line beside Build sums up any warnings (hover it for details); Build doesn't ask, it notes them in the log. **Check output** compares the cover's Revit sheet index with
 the PDF bookmarks. The log at the bottom times each step of a preview or build. To check again, pick the last build, the Revit
 export or another PDF in the list at the top of **Check output** and click **Check** (Ctrl+K); the Output panel's
 **Check** checks the last build, and dropping a PDF on the window checks it. Notes and warnings appear in the log at

@@ -552,3 +552,32 @@ def test_app_icon_has_every_taskbar_size(qapp):
     assert not icon.isNull()
     sizes = {s.width() for s in icon.availableSizes()}
     assert {16, 24, 32, 48, 256} <= sizes
+
+
+@needs_sample
+def test_stale_inputs_are_flagged_beside_build_without_asking(window, project):
+    window.open_project(project)
+    wait_idle(window)
+    t = window.inputs_table
+    assert t.horizontalHeaderItem(7).text() == "Since last build"
+    assert "being written?" in t.item(0, 7).text()  # the sample was copied in moments ago
+    assert window.stale_label.isVisibleTo(window)
+    assert "Check 2 input files" in window.stale_label.text()
+    assert "may still be being written" in window.stale_label.toolTip()
+    window.build()  # builds straight away, noting the warnings in the log
+    wait_idle(window)
+    assert list((project / "pdf_out").glob("*.pdf"))
+    assert "WARNING: Revit export: modified moments ago" in log_text(window)
+
+    # Aging the inputs now makes them older than what that build used: flagged as OLDER.
+    old = time.time() - 3 * 24 * 3600
+    for pdf in project.glob("*.pdf"):
+        os.utime(pdf, (old, old))
+    window.open_project(project)
+    wait_idle(window)
+    assert window.inputs_table.item(0, 7).text() == "OLDER"
+    # With no build to compare with and nothing being written, the line goes away.
+    shutil.rmtree(project / "pdf_out")
+    window.open_project(project)
+    wait_idle(window)
+    assert not window.stale_label.isVisibleTo(window)
