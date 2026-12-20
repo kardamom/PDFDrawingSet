@@ -35,7 +35,7 @@ Projects\
    `scripts\dset-window.cmd` (`COLS`, `ROWS`, `COLOUR` at the top).
 4. Take the result from `pdf_out\` (e.g. drag it into Google Drive on the web).
 
-## Window (GUI)
+## Window (GUI): Drawing Set Builder
 
 ```
 .venv\Scripts\pip install -e .[gui]      # once (a uv-made venv: uv pip install -e .[gui])
@@ -61,7 +61,7 @@ also matches its later revisions, e.g. `*Civil*.pdf`), which match wins, pages, 
 sheet numbers come from and, for consultant sets, its placement (after / before / replace a Revit sheet or
 pattern like `A*`, after a page number, start or end; the list offers the Revit export's sheet numbers). The
 dialog shows which file the pattern finds as you type. **Add consultant…**, **Remove**, **Move up/down** and
-**Project settings…** (address, output file name, bookmarks, page labels) do the rest. Every save keeps the
+**Project settings…** (project name, address, output file name, bookmarks, page labels) do the rest. Every save keeps the
 recipe's comments and layout, is checked by reading the recipe back (a bad edit is undone), and runs a
 new preview.
 
@@ -95,6 +95,7 @@ Exit code 0 = OK, 1 = error (nothing written), 2 = built with warnings / discrep
 ## Recipe
 
 ```yaml
+name: Smith Residence           # optional; what the window calls the project (else the address)
 address: 123 MAIN ST            # optional; defaults to the project folder name
 output: "pdf_out/{date:%Y_%m%d}_{address} - COMBINED.pdf"   # optional; this is the default
 

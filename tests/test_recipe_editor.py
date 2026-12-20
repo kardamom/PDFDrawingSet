@@ -135,14 +135,26 @@ def test_windows_line_endings_survive(project):
 
 
 def test_settings(project):
-    r = ed.set_settings(project, "123 MAIN STREET", "{date:%Y-%m-%d} {address} PERMIT.pdf", "grouped", False, True)
+    r = ed.set_settings(project, "", "123 MAIN STREET", "{date:%Y-%m-%d} {address} PERMIT.pdf", "grouped", False, True)
     assert r.variables["address"] == "123 MAIN STREET"
     assert r.output == "pdf_out/{date:%Y-%m-%d} {address} PERMIT.pdf"
     assert r.options.bookmarks == "grouped" and r.options.page_labels is False
-    r = ed.set_settings(project, "", "{address}.pdf", "flat", True, True)
+    r = ed.set_settings(project, "", "", "{address}.pdf", "flat", True, True)
     assert r.variables["address"] == "123 Main St"  # back to the folder name
     with pytest.raises(DsetError, match="can't be empty"):
-        ed.set_settings(project, "", "sub/x.pdf", "flat", True, True)
+        ed.set_settings(project, "", "", "sub/x.pdf", "flat", True, True)
+
+
+def test_project_name(project):
+    p = project / "123 MAIN ST.dset.yaml"
+    assert recipe.load(p).name == "123 MAIN ST"  # no name: the address
+    r = ed.set_settings(project, "Smith Residence", "123 MAIN ST", "{address}.pdf", "flat", True, True)
+    assert r.name == "Smith Residence"
+    text = p.read_text(encoding="utf-8")
+    assert text.index("name: Smith Residence") < text.index("address: 123 MAIN ST")
+    r = ed.set_settings(project, "", "", "{address}.pdf", "flat", True, True)
+    assert not any(line.startswith("name:") for line in p.read_text(encoding="utf-8").splitlines())
+    assert r.name == "123 Main St"  # no name or address: the project folder, not "Drawing Set"
 
 
 # --------------------------------------------------------------------------- locations and patterns
@@ -196,6 +208,7 @@ def test_new_project_guesses_sources(tmp_path):
     assert path == folder / "123 MAIN ST.dset.yaml"
     r = recipe.load(path)
     assert r.variables["address"] == "123 MAIN ST"
+    assert r.name == "123 Main St"
     assert r.primary.file == "*123 MAIN ST.pdf"
     assert [(i.name, i.source.file, i.position) for i in r.inserts] == [
         ("Civil", "*Civil*.pdf", Anchor("after", "V*")),

@@ -66,6 +66,15 @@ class Options:
     names_from_index: bool = True  # name consultant bookmarks from the cover's sheet index
 
 
+def project_folder_name(folder: Path) -> str:
+    """'123 Main St' for …/123 Main St/Drawing Set (or …/123 Main St): the project's own folder."""
+    folder = Path(folder)
+    name = folder.name
+    if name.casefold() in ("drawing set", "drawings", "pdf", "pdfs") and folder.parent.name:
+        name = folder.parent.name
+    return name
+
+
 @dataclass
 class Recipe:
     path: Path
@@ -78,6 +87,15 @@ class Recipe:
     @property
     def base(self) -> Path:
         return self.path.parent
+
+    @property
+    def name(self) -> str:
+        """What to call the project: its `name:`, else its `address:`, else its folder."""
+        for key in ("name", "address"):
+            value = str(self.variables.get(key) or "").strip()
+            if value and not (key == "address" and value == self.variables.get("project")):
+                return value
+        return project_folder_name(self.base)
 
     def output_path(self, when: datetime | None = None) -> Path:
         name = _format(self.output, self.variables, when or datetime.now(), "output")

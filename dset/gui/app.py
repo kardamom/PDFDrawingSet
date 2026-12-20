@@ -114,8 +114,11 @@ class Task(QThread):
 
 
 def project_name(recipe_path: Path) -> str:
-    """The project's folder name: '123 Main St' for '…/123 Main St/Drawing Set/123 MAIN ST.dset.yaml'."""
-    return recipe_edit.project_folder_name(recipe_path.parent)
+    """What to call the project: the recipe's `name:`, else its address, else its folder."""
+    try:
+        return recipe_mod.load(recipe_path).name
+    except Exception:  # a broken or missing recipe still needs a label
+        return recipe_edit.project_folder_name(Path(recipe_path).parent)
 
 
 placement = recipe_mod.placement_words  # an insert's position in words
@@ -213,7 +216,7 @@ class MainWindow(QMainWindow):
         self._step_total = 0
         self._step_at = 0.0
 
-        self.setWindowTitle(f"dset {__version__}")
+        self.setWindowTitle(f"Drawing Set Builder {__version__}")
         self.setAcceptDrops(True)
         self._build_ui()
         self._load_recent()
@@ -545,7 +548,10 @@ class MainWindow(QMainWindow):
         if self.recipe_path is None:
             self.project_box.addItem("Choose a project…", None)
         for folder in self.recent():
-            name = recipe_edit.project_folder_name(Path(folder))
+            try:
+                name = project_name(recipe_mod.find(folder))
+            except Exception:
+                name = recipe_edit.project_folder_name(Path(folder))
             self.project_box.addItem(f"{name}    —    {folder}", folder)
         self.project_box.setCurrentIndex(0)  # the current project is always first once one is open
         self.project_box.blockSignals(False)
@@ -563,6 +569,10 @@ class MainWindow(QMainWindow):
         if folder:
             self.open_project(folder)
 
+    def _show_title(self) -> None:
+        if self.recipe_path is not None:
+            self.setWindowTitle(f"{project_name(self.recipe_path)} — Drawing Set Builder {__version__}")
+
     def open_project(self, path: str | Path) -> bool:
         if self.task is not None:
             return False
@@ -574,7 +584,7 @@ class MainWindow(QMainWindow):
             return False
         self.recipe_path = rp
         self._remember(rp.parent)
-        self.setWindowTitle(f"{project_name(rp)} — dset {__version__}")
+        self._show_title()
         self.pages_table.setRowCount(0)
         self.sheets_table.setRowCount(0)
         self.report = None
@@ -734,6 +744,8 @@ class MainWindow(QMainWindow):
             self.status_label.setText(f"Recipe not changed: {e}")
             return False
         self.log(f"Recipe saved: {what}", "done")
+        self._show_title()
+        self._load_recent()
         self._show_inputs()
         if select is not None and 0 <= select < self.inputs_table.rowCount():
             self.inputs_table.selectRow(select)

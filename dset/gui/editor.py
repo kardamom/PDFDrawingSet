@@ -242,6 +242,9 @@ class SettingsDialog(QDialog):
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         folder_name = r.base.name
+        self.name = QLineEdit(str(r.variables.get("name") or ""))
+        self.name.setPlaceholderText(f"{r.name}   (shown in the window; the address or folder, if left empty)")
+        form.addRow("Project name", self.name)
         self.address = QLineEdit("" if r.variables.get("address") == folder_name else r.variables.get("address", ""))
         self.address.setPlaceholderText(f"{folder_name}   (the folder name, if left empty)")
         form.addRow("Address", self.address)
@@ -268,6 +271,6 @@ class SettingsDialog(QDialog):
         v.addLayout(form)
         v.addWidget(buttons)
 
-    def values(self) -> tuple[str, str, str, bool, bool]:
-        return (self.address.text().strip(), self.output_name.text().strip(), self.bookmarks.currentData(),
+    def values(self) -> tuple[str, str, str, str, bool, bool]:
+        return (self.name.text().strip(), self.address.text().strip(), self.output_name.text().strip(), self.bookmarks.currentData(),
                 self.page_labels.isChecked(), self.names_from_index.isChecked())

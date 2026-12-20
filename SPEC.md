@@ -273,6 +273,7 @@ Performance target: a 200-sheet set with 4–6 consultant files builds in under 
 | File storage | Mirrored Google Drive | Relative paths, sync-safe writes, Drive temp/conflict-file handling (§3.3, §4.1a). |
 | Master file name | `YYYY_mmdd_{ADDRESS}.pdf` or `{ADDRESS}.pdf` | Primary is matched with `*{ADDRESS}.pdf`, newest wins. |
 | Output name | `YYYY_mmdd_{ADDRESS} - COMBINED.pdf` (build date) | Template `"{date:%Y_%m%d}_{address} - COMBINED.pdf"`; outputs are never picked up as inputs. |
+| Project name (2026-12-20) | Folders aren't always named after the project (e.g. `…/Sheet Build/`). | Optional top-level `name:`, set in Project settings and written by New project. The window lists projects by `name:`, else `address:`, else the project folder (skipping a `Drawing Set` folder). |
 | Multiple outputs | Not needed | One output per recipe. |
 | Workspace (2026-11-14) | The tool has its own `Projects/<project>/` folders, **separate from the Revit/Drive work folders**. Revit exports and consultant PDFs go in; output goes to `<project>/pdf_out/`; the user then drags it to Google Drive on the web. Copying to another Drive account may come later. | Default output `pdf_out/{date:%Y_%m%d}_{address} - COMBINED.pdf`; `{address}` defaults to the folder name; commands accept a project folder. Drive-sync safeguards (§4.1a) stay but matter less. |
 | Old outputs (2026-11-14) | Keep them | `dset purge RECIPE --keep N [--yes]` deletes all but the newest N; dry run unless `--yes`. |

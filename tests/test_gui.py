@@ -140,9 +140,9 @@ def test_open_runs_preview_and_colours_inserts(window, project):
     assert sources[i] == "Structural" and sources[0] == "Revit export"
     assert t.item(i, 0).background().color() != t.item(0, 0).background().color()
     assert column(window.inputs_table, 1) == ["123 MAIN ST.pdf", "Smith (Structural).pdf"]
-    assert window.windowTitle().startswith("123 Main St")
+    assert window.windowTitle().startswith("123 MAIN ST — Drawing Set Builder")
     assert window.recent() == [str(project)]
-    assert window.project_box.itemText(0).startswith("123 Main St")
+    assert window.project_box.itemText(0).startswith("123 MAIN ST")
 
 
 @needs_sample
@@ -220,7 +220,7 @@ def test_choose_output_folder_saves_it_in_the_recipe(window, project, tmp_path):
     wait_idle(window)
     assert window.output_label.text().startswith(str(project / "pdf_out"))
     assert "created by the first build" in window.output_label.text()
-    assert window.project_box.currentText().startswith("123 Main St")  # no placeholder once open
+    assert window.project_box.currentText().startswith("123 MAIN ST")  # no placeholder once open
 
     out = tmp_path / "Issued sets"
     assert window.choose_output_folder(out)
@@ -250,7 +250,7 @@ def test_progress_panel_shows_while_working(window, project):
     window.open_project(project)
     assert window.busy_panel.isVisibleTo(window)
     assert not window.tabs.isEnabled()
-    assert window.busy_title.text().startswith("Preview of 123 Main St")
+    assert window.busy_title.text().startswith("Preview of 123 MAIN ST")
     wait_idle(window)
     assert not window.busy_panel.isVisibleTo(window)
     assert window.tabs.isEnabled()
@@ -313,15 +313,15 @@ def test_log_times_each_step(window, project):
     window.open_project(project)
     wait_idle(window)
     text = log_text(window).replace("\xa0", " ")
-    assert "Preview of 123 Main St…" in text
+    assert "Preview of 123 MAIN ST…" in text
     assert re.search(r"\d+\.\d s   Reading the Revit export, 123 MAIN ST\.pdf", text)
     assert re.search(r"\d+\.\d s   Reading the Structural set, Smith \(Structural\)\.pdf", text)
-    assert re.search(r"Preview of 123 Main St: done in \d+\.\d s", text)
+    assert re.search(r"Preview of 123 MAIN ST: done in \d+\.\d s", text)
     window.build()
     wait_idle(window)
     text = log_text(window).replace("\xa0", " ")
     assert re.search(r"\d+\.\d s   Saving ", text)
-    assert re.search(r"Building 123 Main St: done in \d+\.\d s", text)
+    assert re.search(r"Building 123 MAIN ST: done in \d+\.\d s", text)
 
 
 @needs_sample
@@ -475,6 +475,18 @@ def test_project_settings(window, project):
     t = recipe_text(project)
     assert 'output: "pdf_out/{address} PERMIT SET.pdf"' in t and "bookmarks: grouped" in t
     assert window.plan.output.name == "123 MAIN ST PERMIT SET.pdf"
+
+    def name(d):
+        assert d.name.text() == ""
+        d.name.setText("Smith Residence")
+        return True
+
+    window.dialog_runner = name
+    assert window.edit_settings()
+    wait_idle(window)
+    assert "name: Smith Residence" in recipe_text(project)
+    assert window.windowTitle().startswith("Smith Residence — Drawing Set Builder")
+    assert window.project_box.itemText(0).startswith("Smith Residence    —    ")
 
 
 @needs_sample

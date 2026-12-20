@@ -202,10 +202,10 @@ def move_insert(path: str | Path, index: int, delta: int) -> Recipe:
     return _edit(path, change)
 
 
-def set_settings(path: str | Path, address: str, output_name: str, bookmarks: str,
+def set_settings(path: str | Path, name: str, address: str, output_name: str, bookmarks: str,
                  page_labels: bool, names_from_index: bool) -> Recipe:
-    """Project settings: address (empty = the folder name), output file name (the folder part of
-    `output:` is kept), and the options."""
+    """Project settings: project name (empty = none), address (empty = the folder name), output
+    file name (the folder part of `output:` is kept), and the options."""
     r = recipe.load(path)
     if not output_name.strip() or re.search(r"[\\/]", output_name):
         raise DsetError("the output file name can't be empty or contain a folder")
@@ -213,6 +213,11 @@ def set_settings(path: str | Path, address: str, output_name: str, bookmarks: st
     output = "/".join(folder + [output_name.strip()])
 
     def change(doc):
+        if name.strip():
+            before = next((k for k in ("address", "output", "primary") if k in doc), None)
+            _set(doc, "name", name.strip(), before)
+        else:
+            doc.pop("name", None)
         if address.strip():
             _set(doc, "address", address.strip(), "output" if "output" in doc else "primary")
         else:
@@ -342,13 +347,7 @@ def default_position(kind: str, ids: list[str]) -> Anchor:
     return Anchor("end")
 
 
-def project_folder_name(folder: Path) -> str:
-    """'123 Main St' for …/123 Main St/Drawing Set (or …/123 Main St): the project's own folder."""
-    folder = Path(folder)
-    name = folder.name
-    if name.casefold() in ("drawing set", "drawings", "pdf", "pdfs") and folder.parent.name:
-        name = folder.parent.name
-    return name
+project_folder_name = recipe.project_folder_name
 
 
 def project_address(folder: Path) -> str:
@@ -471,6 +470,7 @@ def new_project(folder: str | Path) -> tuple[Path, list[str]]:
         f"# dset recipe for {address}, started by New project on {datetime.now():%Y-%m-%d}.",
         "# Paths are relative to this file. Edit it here or in the dset window.",
         "",
+        f"name: {_yaml_text(project_folder_name(folder))}        # what the project is called in the window",
         f"address: {_yaml_text(address)}",
         f'output: "{recipe.DEFAULT_OUTPUT}"',
         "",
