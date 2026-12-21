@@ -251,6 +251,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.settings = settings or QSettings("dset", "dset")
         self.recipe_path: Path | None = None
+        self._undo: list[tuple[Path, bytes, str]] = []  # (recipe path, its bytes, what changed) before each edit
         self.task: Task | None = None
         self.report: Report | None = None
         self.plan: Plan | None = None  # the last preview or build
@@ -505,10 +506,14 @@ class MainWindow(QMainWindow):
         self.act_new = act(f, "&New project…", self.new_project, "Ctrl+N", "Start a project from a folder of PDFs")
         self.act_open = act(f, "&Open project…", self.choose_project, "Ctrl+O", "Open a .dset.yaml project file")
         self.recent_menu = f.addMenu("Open &recent")
+        self.act_close = act(f, "&Close project", self.close_project, "Ctrl+W", "Back to the start page")
         f.addSeparator()
         self.act_settings = act(f, "Project &settings…", self.edit_settings)
         f.addSeparator()
         act(f, "E&xit", self.close, "Alt+F4")
+
+        e = bar.addMenu("&Edit")
+        self.act_undo = act(e, "&Undo", self.undo, "Ctrl+Z", "Put the project file back as it was before the last change")
 
         b = bar.addMenu("&Build")
         self.act_preview = act(b, "&Preview", self.preview, "F5", "Show the final page order without writing anything")
@@ -526,7 +531,7 @@ class MainWindow(QMainWindow):
         h.addSeparator()
         act(h, f"&About {support.APP}", self.show_about)
 
-        for m in (f, b):  # enabled like the matching buttons, checked as the menu opens
+        for m in (f, e, b):  # enabled like the matching buttons, checked as the menu opens
             m.aboutToShow.connect(self._sync_menus)
 
     def _sync_menus(self) -> None:
@@ -537,6 +542,9 @@ class MainWindow(QMainWindow):
             a.setEnabled(w.isEnabled() and idle)
         for a in (self.act_new, self.act_open):
             a.setEnabled(idle)
+        self.act_close.setEnabled(idle and self.recipe_path is not None)
+        self.act_undo.setEnabled(idle and bool(self._undo))
+        self.act_undo.setText(f"&Undo: {self._undo[-1][2]}" if self._undo else "&Undo")
         self.recent_menu.setEnabled(idle and bool(self.recent_menu.actions()))
 
     def open_url(self, url: str) -> None:
@@ -826,6 +834,7 @@ class MainWindow(QMainWindow):
             self.status_label.setText(str(e))
             return False
         self.recipe_path = rp
+        self._undo.clear()
         self._revit_file = None
         self._check_auto = True
         self._fresh = {}
@@ -842,6 +851,66 @@ class MainWindow(QMainWindow):
         self._show_inputs()
         self._refresh_output()
         self._set_busy(False)
+        self.preview()
+        return True
+
+    def close_project(self) -> bool:
+        """Back to the start page, with no project open."""
+        if self.recipe_path is None or self.task is not None:
+            return False
+        self.log(f"Closed {self.recipe_path}")
+        self.recipe_path = None
+        self._undo.clear()
+        self.plan = None
+        self.report = None
+        self._fresh = {}
+        self._revit_file = None
+        self._show_stale()
+        self.pages_table.setRowCount(0)
+        self.sheets_table.setRowCount(0)
+        self.report_label.setText(NOT_CHECKED)
+        self.status_label.setText("")
+        self.setWindowTitle(f"PDF Drawing Set {__version__}")
+        self._load_recent()
+        self.stack.setCurrentWidget(self.start_page)
+        self._has_last_build = False
+        self._set_busy(False)
+        return True
+
+    UNDO_DEPTH = 30
+
+    def _snapshot(self, what: str) -> None:
+        """Remember the project file as it is, before a change, so Undo can put it back."""
+        if self.recipe_path is not None and self.recipe_path.is_file():
+            self._undo.append((self.recipe_path, self.recipe_path.read_bytes(), what))
+            del self._undo[:-self.UNDO_DEPTH]
+
+    def undo(self) -> bool:
+        """Put the project file back as it was before the last change (a move goes back too)."""
+        if not self._undo or self.recipe_path is None or self.task is not None:
+            return False
+        path, data, what = self._undo.pop()
+        current = self.recipe_path
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            recipe_mod.load(path)  # it loaded before; make sure it still does
+        except (DsetError, OSError) as e:
+            self.log(f"ERROR: could not undo {what}: {e}", "error")
+            return False
+        if os.path.normcase(str(path.absolute())) != os.path.normcase(str(current.absolute())):
+            try:
+                current.unlink()  # the copy the move made; its old place now has the file again
+            except OSError:
+                pass
+            self._forget(current)
+            self.recipe_path = path
+            self._remember(path)
+        self.log(f"Undone: {what}", "done")
+        self._show_title()
+        self._load_recent()
+        self._show_inputs()
+        self._refresh_output()
         self.preview()
         return True
 
@@ -993,9 +1062,11 @@ class MainWindow(QMainWindow):
         if os.path.normcase(str(folder.resolve())) == os.path.normcase(str(old.resolve())):
             return False
         before = recipe_mod.load(self.recipe_path).existing_outputs()
+        self._snapshot("changed output folder")
         try:
             r = recipe_mod.set_output_folder(self.recipe_path, folder)
         except (DsetError, OSError) as e:
+            self._undo.pop()
             self.log(f"ERROR: could not change the output folder: {e}")
             self.status_label.setText(str(e))
             return False
@@ -1060,9 +1131,11 @@ class MainWindow(QMainWindow):
 
     def _saved(self, change: Callable[[], Recipe], what: str, select: int | None = None) -> bool:
         """Run a recipe edit, then show the result and preview again."""
+        self._snapshot(what)
         try:
             change()
         except DsetError as e:
+            self._undo.pop()
             self.log(f"ERROR: recipe not changed: {e}", "error")
             self.status_label.setText(f"Recipe not changed: {e}")
             return False
@@ -1096,10 +1169,10 @@ class MainWindow(QMainWindow):
         if not self._run_dialog(d):
             return False
         if index is None:
-            return self._saved(lambda: recipe_edit.set_primary(r.path, d.source()), "Revit export", select=0)
+            return self._saved(lambda: recipe_edit.set_primary(r.path, d.source()), "edited Revit export", select=0)
         name = d.name.text().strip()
         return self._saved(lambda: recipe_edit.set_insert(r.path, index, name, d.source(), d.position()),
-                           name, select=row)
+                           f"edited {name}", select=row)
 
     def add_source(self) -> bool:
         r = self._load_for_edit()
@@ -1161,7 +1234,7 @@ class MainWindow(QMainWindow):
                     self.log(n)
             return recipe_edit.set_settings(path, *d.values())
 
-        return self._saved(change, "project settings")
+        return self._saved(change, "edited project settings")
 
     def new_project(self, folder: str | Path | None = None) -> bool:
         if self.task is not None:

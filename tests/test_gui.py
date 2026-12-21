@@ -447,7 +447,7 @@ def test_edit_a_consultant_set_in_the_dialog(window, project):
     assert window.plan is not None
     assert "before A1.0" in window.inputs_table.item(1, 3).text()
     assert "Consultants" in window.inputs_table.item(1, 2).text()
-    assert "Recipe saved: Structural" in window.log_view.toPlainText()
+    assert "Recipe saved: edited Structural" in window.log_view.toPlainText()
 
 
 @needs_sample
@@ -616,7 +616,7 @@ def test_stale_inputs_are_flagged_beside_build_without_asking(window, project):
 
 def test_menus_show_the_shortcuts(window):
     menus = {m.title().replace("&", ""): m for m in (a.menu() for a in window.menuBar().actions())}
-    assert list(menus) == ["File", "Build", "Help"]
+    assert list(menus) == ["File", "Edit", "Build", "Help"]
 
     def actions(name):
         return {a.text().replace("&", ""): a.shortcut().toString() for a in menus[name].actions() if a.text()}
@@ -679,3 +679,67 @@ def test_unexpected_errors_are_logged_and_shown(window, tmp_path, monkeypatch):
         if getattr(h, "baseFilename", "").startswith(str(tmp_path)):
             logging.getLogger("dset").removeHandler(h)
             h.close()
+
+
+@needs_sample
+def test_undo_puts_the_project_file_back(window, project):
+    rp = project / "123 MAIN ST.dset.yaml"
+    original = rp.read_bytes()
+    window.open_project(project)
+    wait_idle(window)
+    window._sync_menus()
+    assert not window.act_undo.isEnabled()
+    window.inputs_table.selectRow(1)
+    window.confirm = lambda name: True
+    assert window.remove_source()
+    wait_idle(window)
+    assert b"Structural" not in rp.read_bytes()
+    window._sync_menus()
+    assert window.act_undo.isEnabled() and window.act_undo.text() == "&Undo: removed Structural"
+    assert window.undo()
+    wait_idle(window)
+    assert rp.read_bytes() == original
+    assert window.inputs_table.rowCount() == 2
+    window._sync_menus()
+    assert not window.act_undo.isEnabled()
+
+
+@needs_sample
+def test_undo_a_move_of_the_project_file(window, project, monkeypatch):
+    from dset.gui.editor import SettingsDialog
+    rp = project / "123 MAIN ST.dset.yaml"
+    original = rp.read_bytes()
+    window.open_project(project)
+    wait_idle(window)
+    target = project.parent / "Moved" / "123 MAIN ST.dset.yaml"
+
+    def run(d):
+        if isinstance(d, SettingsDialog):
+            d.recipe_file.setText(str(target))
+            return True
+        return False
+    window.dialog_runner = run
+    assert window.edit_settings()
+    wait_idle(window)
+    assert window.recipe_path == target and not rp.exists()
+    assert window.undo()
+    wait_idle(window)
+    assert window.recipe_path == rp and rp.read_bytes() == original and not target.exists()
+    assert window.recent()[0] == str(rp) and str(target) not in window.recent()
+
+
+@needs_sample
+def test_close_project_returns_to_the_start_page(window, project):
+    window.open_project(project)
+    wait_idle(window)
+    window._sync_menus()
+    assert window.act_close.isEnabled()
+    assert window.close_project()
+    assert window.recipe_path is None and window.stack.currentWidget() is window.start_page
+    assert window.windowTitle().startswith("PDF Drawing Set")
+    assert window.project_box.currentText() == "Choose a project…"
+    assert not window.preview_btn.isEnabled() and not window.build_btn.isEnabled()
+    window._sync_menus()
+    assert not window.act_close.isEnabled() and not window.act_preview.isEnabled()
+    assert window.open_project(project)  # and it opens again
+    wait_idle(window)

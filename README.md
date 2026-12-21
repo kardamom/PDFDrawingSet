@@ -119,9 +119,14 @@ Everything it guessed is listed in the log.
 
 ### Menus and shortcuts
 
-**File** (New project, Open project, Open recent, Project settings), **Build** (Preview, Build, Check, Open
-last build, Open output folder) and **Help** (User guide, Report a problem, Open log folder, About).
-Shortcuts: F5 preview, Ctrl+B build, Ctrl+K check, Ctrl+O open project, Ctrl+N new project, F1 user guide.
+**File** (New project, Open project, Open recent, Close project, Project settings), **Edit** (Undo),
+**Build** (Preview, Build, Check, Open last build, Open output folder) and **Help** (User guide, Report a
+problem, Open log folder, About). Shortcuts: F5 preview, Ctrl+B build, Ctrl+K check, Ctrl+O open project,
+Ctrl+N new project, Ctrl+W close project, Ctrl+Z undo, F1 user guide.
+
+Every change to a project is saved straight away. **Edit > Undo** puts the project file back as it was before
+the last change, one step at a time, up to 30 steps, including a move of the project file. The history is
+kept while the project is open.
 
 ### If something goes wrong
 
