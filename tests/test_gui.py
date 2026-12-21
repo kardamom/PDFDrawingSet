@@ -329,6 +329,7 @@ def test_input_files_listed_before_and_after_reading(window, project):
     assert column(t, 0) == ["Revit export", "Structural"]
     assert column(t, 1) == ["123 MAIN ST.pdf", "Smith (Structural).pdf"]
     assert column(t, 2) == ["project folder", "project folder"]
+    assert window.project_folder_label.text() == str(project)
     assert column(t, 3) == ["core set", "after the last A*"]
     assert column(t, 4) == ["…", "…"]
     wait_idle(window)
@@ -743,3 +744,25 @@ def test_close_project_returns_to_the_start_page(window, project):
     assert not window.act_close.isEnabled() and not window.act_preview.isEnabled()
     assert window.open_project(project)  # and it opens again
     wait_idle(window)
+
+
+def test_relative_folder_names():
+    from dset.gui.app import relative_folder
+    base = Path("D:/Jobs/123 Main St/Sheet build/Drawing Set")
+    assert relative_folder(base, base) == "project folder"
+    assert relative_folder(base / "T24", base) == "project folder\\T24"
+    assert relative_folder(base.parent, base) == "1 folder up"
+    assert relative_folder(base.parents[1] / "Structural", base) == "2 folders up\\Structural"
+    assert relative_folder(Path("D:/Elsewhere/PDFs"), base) == str(Path("D:/Elsewhere/PDFs"))
+    assert relative_folder(Path("E:/Other"), base) == str(Path("E:/Other"))
+
+
+@needs_sample
+def test_project_folder_line_opens_the_folder(window, project):
+    window.open_project(project)
+    wait_idle(window)
+    assert window.project_open_btn.isEnabled()
+    window.project_open_btn.click()
+    assert window.opened[-1] == project
+    window.close_project()
+    assert window.project_folder_label.text() == "-"

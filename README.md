@@ -55,6 +55,11 @@ As soon as a project opens, **Input files** lists every source PDF: the file the
 folder, where it goes in the set, and (after a preview) its page count and where its sheet numbers come
 from. A file that can't be found shows as missing.
 
+The **Project folder** line at the top is the folder that holds the project file; file patterns in the
+project are looked for from there (**Open** shows it in Explorer). The **Folder** column says where each
+file was found from that folder: *project folder*, *project folder\T24*, *2 folders up*,
+*2 folders up\Structural*, or the full path when it's further away. Hover for the full path.
+
 **Since last build** says whether each file is *new*, *unchanged* or *OLDER* than the one the last build
 used (each build records its inputs in the PDF's own metadata). It also warns when a file was modified
 moments ago (*being written?*, e.g. Revit is still exporting), or when a newer PDF matching its name sits

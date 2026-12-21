@@ -134,6 +134,25 @@ def project_name(recipe_path: Path) -> str:
 placement = recipe_mod.placement_words  # an insert's position in words
 
 
+def relative_folder(folder: Path, base: Path) -> str:
+    """Where `folder` is, said from the project folder: 'project folder', 'project folder\\T24',
+    '2 folders up', '2 folders up\\Structural'; a folder far away (or on another drive) in full."""
+    try:
+        rel = Path(os.path.relpath(folder, base))
+    except ValueError:  # another drive
+        return str(folder)
+    parts = rel.parts
+    if parts in ((), (".",)):
+        return "project folder"
+    ups = 0
+    while ups < len(parts) and parts[ups] == "..":
+        ups += 1
+    if ups > 2:  # further away than that, the full path says more
+        return str(folder)
+    head = "project folder" if ups == 0 else ("1 folder up" if ups == 1 else f"{ups} folders up")
+    return "\\".join((head, *parts[ups:]))
+
+
 def source_tints(r: Recipe) -> dict[str, QColor | None]:
     """The colour each source gets in the tables, by name; set in style.py (SOURCE COLOURS)."""
     revit = style.REVIT_EXPORT_COLOUR
@@ -328,6 +347,19 @@ class MainWindow(QMainWindow):
         # Input files: one row per source PDF, editable (double-click a row, or the buttons below).
         inputs = QGroupBox("Input files")
         iv = QVBoxLayout(inputs)
+        where = QHBoxLayout()
+        where.addWidget(_label("Project folder", "muted"))
+        self.project_folder_label = _label("-", selectable=True)
+        self.project_folder_label.setToolTip(
+            "The folder that holds the project file (.dset.yaml). File patterns in the project are looked "
+            "for from here; the Folder column below says where each file is found, relative to it.")
+        where.addWidget(self.project_folder_label, 1)
+        self.project_open_btn = QPushButton("Open")
+        self.project_open_btn.setToolTip("Open the project folder in Explorer")
+        self.project_open_btn.clicked.connect(
+            lambda: self.recipe_path is not None and self.opener(self.recipe_path.parent))
+        where.addWidget(self.project_open_btn)
+        iv.addLayout(where)
         self.inputs_hint = _label("", "muted")
         self.inputs_hint.setVisible(False)
         iv.addWidget(self.inputs_hint)
@@ -656,7 +688,8 @@ class MainWindow(QMainWindow):
 
     def _set_busy(self, busy: bool, what: str = "") -> None:
         has_project = self.recipe_path is not None
-        for b in (self.preview_btn, self.build_btn, self.output_choose_btn, self.output_open_btn):
+        for b in (self.preview_btn, self.build_btn, self.output_choose_btn, self.output_open_btn,
+                  self.project_open_btn):
             b.setEnabled(has_project and not busy)
         for b in (self.newest_btn, self.check_last_btn):
             b.setEnabled(has_project and not busy and self._has_last_build)
@@ -860,6 +893,7 @@ class MainWindow(QMainWindow):
             return False
         self.log(f"Closed {self.recipe_path}")
         self.recipe_path = None
+        self.project_folder_label.setText("-")
         self._undo.clear()
         self.plan = None
         self.report = None
@@ -1267,6 +1301,7 @@ class MainWindow(QMainWindow):
             self.inputs_hint.setVisible(True)
             t.setVisible(False)
             return
+        self.project_folder_label.setText(str(r.base))
         tints = source_tints(r)
         outputs = set(r.existing_outputs())
         rows = [(PRIMARY, r.primary, None)] + [(i.name, i.source, i.position) for i in r.inserts]
@@ -1300,9 +1335,8 @@ class MainWindow(QMainWindow):
                 self._revit_file = path.name if path is not None else None
             cells = [_item(label, tints.get(name), bold=True)]
             if path is not None:
-                folder = "project folder" if path.parent == r.base else str(path.parent)
                 cells += [_item(path.name, tip=f"{path}\nrecipe pattern: {src.file}"),
-                          _item(folder, colour=style.MUTED)]
+                          _item(relative_folder(path.parent, r.base), colour=style.MUTED, tip=str(path.parent))]
             else:
                 cells += [_item(problem, bold=True, colour=style.ERROR, tip=f"in {r.base}"), _item("")]
             cells.append(_item("core set" if pos is None else placement(pos), colour=style.MUTED))
