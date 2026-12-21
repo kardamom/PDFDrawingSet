@@ -1,8 +1,8 @@
 @echo off
-rem SPDX-License-Identifier: AGPL-3.0-only
-rem Part of dset. Licensed under the GNU Affero General Public License v3.0; see LICENSE.
-rem Build dist\PDF Drawing Set\ (the window app and dset.exe) with PyInstaller.
-rem Needs the build tools once: uv pip install -e .[gui,build]   (or .venv\Scripts\pip install ...)
+rem SPDX-License-Identifier: MIT
+rem build.cmd, from the desktop-app-style skill. Copy unchanged into <app>\packaging\.
+rem Build dist\<name>\ (the window app, and the console app if there is one) with PyInstaller.
+rem Needs PyInstaller in the app's venv once: uv pip install pyinstaller (or a "build" extra).
 setlocal
 cd /d "%~dp0.."
-".venv\Scripts\pyinstaller.exe" --noconfirm --clean --distpath dist --workpath build packaging\dset.spec
+".venv\Scripts\pyinstaller.exe" --noconfirm --clean --distpath dist --workpath build packaging\app.spec

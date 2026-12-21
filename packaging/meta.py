@@ -1,8 +1,12 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# Part of dset. Licensed under the GNU Affero General Public License v3.0; see LICENSE.
-"""The version and author for the packaged app, each read from its one place:
-__version__ in dset/__init__.py, and authors in pyproject.toml. Run directly, it prints
-VER=, AUTHOR= and EMAIL= lines for packaging/installer.cmd."""
+# SPDX-License-Identifier: MIT
+# meta.py, from the desktop-app-style skill. Copy unchanged into <app>\packaging\.
+"""The packaged app's details, each read from its one place:
+
+* the version: __version__ in <package>/__init__.py
+* the author: [project] authors in pyproject.toml
+* everything else: [tool.desktop-app] in pyproject.toml (see the skill's SKILL.md)
+
+app.spec imports this; run directly, it prints KEY=VALUE lines for installer.cmd."""
 
 from __future__ import annotations
 
@@ -11,19 +15,18 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = "PDF Drawing Set"
+_PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+PROJECT = _PYPROJECT.get("project", {})
+CONFIG = _PYPROJECT.get("tool", {}).get("desktop-app", {})
+
+APP = CONFIG["name"]                          # "PDF Drawing Set"
+DISTRIBUTION = PROJECT["name"]                # "dset": its metadata goes into the app (About box)
+PACKAGE = CONFIG.get("package", DISTRIBUTION)  # the import package holding __version__
 
 
 def version() -> str:
-    text = (ROOT / "dset" / "__init__.py").read_text(encoding="utf-8")
+    text = (ROOT / PACKAGE / "__init__.py").read_text(encoding="utf-8")
     return re.search(r'^__version__\s*=\s*"([^"]+)"', text, re.M).group(1)
-
-
-def author() -> tuple[str, str]:
-    """(name, email) of the first author in pyproject.toml; ("", "") if none is set."""
-    data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    authors = data.get("project", {}).get("authors") or [{}]
-    return authors[0].get("name", ""), authors[0].get("email", "")
 
 
 def version_tuple() -> tuple[int, int, int, int]:
@@ -31,8 +34,36 @@ def version_tuple() -> tuple[int, int, int, int]:
     return tuple(nums + [0] * (4 - len(nums)))
 
 
+def author() -> tuple[str, str]:
+    """(name, email) of the first author in pyproject.toml; ("", "") if none is set."""
+    authors = PROJECT.get("authors") or [{}]
+    return authors[0].get("name", ""), authors[0].get("email", "")
+
+
+def path(key: str, default: str = "") -> str:
+    """A file named in [tool.desktop-app], as an absolute path ("" if not set)."""
+    value = CONFIG.get(key, default)
+    return str((ROOT / value).resolve()) if value else ""
+
+
 if __name__ == "__main__":
     name, email = author()
-    print(f"VER={version()}")
-    print(f"AUTHOR={name or APP}")
-    print(f"EMAIL={email}")
+    values = {
+        "NAME": APP,
+        "VER": version(),
+        "AUTHOR": name or APP,
+        "EMAIL": email,
+        "EXE": APP + ".exe",
+        "GUID": CONFIG["app-guid"],
+        "APPID": CONFIG.get("app-id", ""),
+        "URL": CONFIG.get("url", ""),
+        "LICENCE": CONFIG.get("licence", ""),
+        "LICENCEFILE": path("licence-file", "LICENSE"),
+        "ICON": path("icon"),
+        "OUTBASE": f"{APP.replace(' ', '-')}-{version()}-setup",
+        "OPENWITH": CONFIG.get("open-with", ""),
+        "TYPENAME": CONFIG.get("file-type-name", f"{APP} file"),
+        "PROGID": CONFIG.get("prog-id", ""),
+    }
+    for k, v in values.items():
+        print(f"{k}={v}")

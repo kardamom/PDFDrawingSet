@@ -40,3 +40,28 @@ packages = ["dset", "dset.gui"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+# The packaged app and its installer (packaging\, from the desktop-app-style skill). The version
+# comes from dset/__init__.py and the author from [project] authors above.
+[tool.desktop-app]
+name = "PDF Drawing Set"                 # the window app's .exe, Start menu, installer
+package = "dset"                         # holds __version__
+gui-entry = "dset.gui:main"
+cli-name = "dset"                        # a console dset.exe beside the window app
+cli-entry = "dset.cli:main"
+icon = "dset/gui/dset.ico"
+data = [
+    ["dset/gui/dset.ico", "dset/gui"],
+    ["dset/gui/dset.svg", "dset/gui"],
+    ["scripts/dset-window.cmd", "scripts"],
+]
+app-id = "dset.drawingset.gui"           # its own taskbar button; matches the window (gui/support.py)
+app-guid = "6E2B7D4A-3C1F-4F8E-9A2D-5B7C1E9F0A31"  # the installer's identity: never change it
+licence = "AGPL-3.0"
+url = "https://github.com/kardamom/PDFDrawingSet"
+open-with = ".yaml"                      # appear under "Open with" for .yaml (.dset.yaml can't have its own)
+file-type-name = "PDF Drawing Set project"
+prog-id = "PDFDrawingSet.Project"        # as installed by 0.9.0, so upgrades replace it
+excludes = ["matplotlib", "numpy", "PIL"]
+# PyMuPDF's layout-analysis add-on and developer files: about 60 MB the app never uses.
+drop = ["pymupdf/layout/", "pymupdf\\layout\\", "pymupdf/mupdf-devel/", "pymupdf\\mupdf-devel\\"]

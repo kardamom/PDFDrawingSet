@@ -139,6 +139,58 @@ The app writes a log of what it did to `%LOCALAPPDATA%\PDF Drawing Set\logs\` (*
 An unexpected error shows a dialog with the details, which **Copy details** puts on the clipboard for a
 problem report (**Help > Report a problem**).
 
+## What the Revit export needs
+
+The Revit export is the core of the set, and the app reads two things from it: each page's **sheet number**
+(to place the consultants' sets and to bookmark every page) and the **sheet list** on the cover (to check
+the finished set, and to name consultant pages that have no name of their own). Both need a format the app
+can read.
+
+### One PDF of the whole set
+
+Export every sheet into **one PDF**, in set order, with Revit's own PDF export. It labels each page with its
+sheet number and name ("A1.0 - FLOOR PLAN"), which is where the app reads sheet numbers first. Without page
+labels it uses the PDF's bookmarks, and failing those, the title-block text on each page (there it only
+recognises numbers with a dot, like A2.1). **Input files** shows which it used under *Sheet numbers from*;
+*none found* means none of the three worked.
+
+### Sheet numbers
+
+A sheet number is 1 to 4 capital letters, optionally followed by digits, then parts separated by `.` or `-`:
+`A0.0`, `A1.1.2`, `A101`, `C-0.1`, `S2.01`, `T24-1.1`, `A1.0-W1`, `T24-a`, `GN`. In a label or bookmark it
+comes first, followed by ` - `, `:` or a space and then the sheet name. Not read as sheet numbers: a
+lower-case start (`a1.0`), a space inside (`A 1.0`) and a word after the dash (`A-North`).
+
+### The sheet list on the cover
+
+- **Where:** on one of the first three pages of the Revit export (normally the cover sheet).
+- **Real text:** the list must be text in the PDF, not an image or text converted to lines, or the app can't
+  read it.
+- **Headings:** a heading over the sheet-number column, `NUMBER`, `SHEET NUMBER`, `SHEET NO.`, `NO.`, `SHEET`
+  or `NAME`, with a sheet-name heading to its right on the same line, `SHEET NAME`, `NAME`, `SHEET TITLE`,
+  `TITLE` or `DESCRIPTION`. Both headings may also be one line of text, like `NUMBER NAME`.
+- **Columns:** sheet numbers left-aligned under their heading, all in the same font and size; each name on
+  the same row to the right of its number. A name may wrap onto the next line.
+- **Split lists:** a long list can be split into side-by-side tables, each with its own headings.
+- **One list:** the rows run on without big gaps; a gap of more than about four rows ends the list.
+- **Each sheet once:** a sheet number listed twice is reported, and the list is then not used to name
+  consultant pages.
+- **Unused sheets:** a name of `NOT USED`, `INTENTIONALLY BLANK`, `N/A`, `VOID` or `DELETED` means no page is
+  expected for that number.
+- **Consultants' sheets** belong in the list too: their numbers and names are what the check compares with,
+  and what names consultant pages that have none.
+
+Revit's sheet list schedule, placed on the cover with *Sheet Number* and *Sheet Name* columns, does all of
+this.
+
+### When it doesn't match
+
+- **No list found:** Check output says so ("no sheet index found on the first 3 page(s)…"), and builds still
+  work, without the check or the naming.
+- **Problems in the check:** a sheet in the list but not in the set ("NO PDF BOOKMARK"), a sheet in the set
+  but not in the list, a name that differs, a sheet listed twice, a "not used" sheet that is present, or
+  sheets in a different order than the list. Each problem row is red in Check output.
+
 ## The project file
 
 Projects can also be written or edited by hand in any text editor. Paths are relative to the project file.
@@ -224,7 +276,14 @@ Properties > Details. It needs, once:
 
 It first runs `packaging\build.cmd`, which makes `dist\PDF Drawing Set\`: a folder that runs without
 Python, with the window app (`PDF Drawing Set.exe`) and the command line (`dset.exe`) side by side, about
-130 MB (`packaging\dset.spec`). Then it wraps that folder with `packaging\installer.iss`.
+130 MB (`packaging\app.spec`). Then it wraps that folder with `packaging\installer.iss`. Everything about
+the app that the build needs (name, icon, entry points, the installer's identity, Open with) is in the
+`[tool.desktop-app]` section of `pyproject.toml`.
+
+The look (`dset\gui\qt_common.py`) and the five `packaging\` files are copies of the shared
+**desktop-app-style** skill (in the private UA-Revit repository), so other apps can look and install the
+same way. Don't edit the copies: change the skill's master and copy it here; `tests\test_shared_style.py`
+fails when they differ (and is skipped where the skill isn't present).
 
 In a project made by the installed app, `Build.cmd` and `Sheets.cmd` call that app's own `dset.exe`.
 Windows associates files by their last extension only, so `.dset.yaml` can't open the app on a

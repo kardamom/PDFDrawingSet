@@ -9,10 +9,7 @@ run on a background thread so the window stays responsive during a build.
 
 from __future__ import annotations
 
-import html
-import logging
 import os
-import re
 import sys
 import time
 import traceback
@@ -21,21 +18,21 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QElapsedTimer, QSettings, QSize, Qt, QThread, QTimer, Signal
-from PySide6.QtCore import QUrl
-from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFontDatabase, QIcon, QKeySequence, QPainter
+from PySide6.QtCore import QSettings, Qt, QThread, Signal
+from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
-    QHeaderView, QLabel, QListWidget, QListWidgetItem, QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout,
+    QLabel, QMainWindow, QPushButton,
     QSplitter,
-    QStackedWidget, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QStackedWidget, QStyledItemDelegate, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from .. import DsetError, __version__, freshness, recipe as recipe_mod, recipe_edit, sources
 from ..assemble import PRIMARY, Plan, build, display_title, plan
 from ..recipe import Anchor, Recipe
 from ..sheetindex import Report, compare
-from . import style, support
+from . import qt_common as qc, style
+from .support import INFO
 from .editor import SettingsDialog, SourceDialog
 
 MAX_RECENT = 10
@@ -46,7 +43,6 @@ START_TEXT = (
     "each goes in the set, and where the combined PDF is saved. The PDFs stay where they are; when a "
     "consultant sends a new revision, drop it in their folder and build again."
 )
-INK = QColor(style.TEXT)  # text on tinted rows
 PROBLEM = style.qcolor(style.PROBLEM)
 NOT_CHECKED = ("Nothing checked yet. Build the set, or choose a PDF above and click Check, to compare the "
                "cover's Revit sheet index with the PDF bookmarks.")
@@ -172,7 +168,7 @@ def _stamp(path: Path) -> str:
 def _fresh_item(f) -> QTableWidgetItem:
     """Input files' "Since last build" cell: new / unchanged / OLDER, plus warnings."""
     if f is None:
-        return _item("")
+        return qc.item("")
     words = {"new": "new", "unchanged": "unchanged", "older": "OLDER", "": ""}[f.status]
     extra = (["being written?"] if f.writing else []) + (["newer file nearby"] if f.newer else [])
     text = "  ·  ".join([w for w in [words] if w] + extra)
@@ -181,85 +177,11 @@ def _fresh_item(f) -> QTableWidgetItem:
     elif f.writing:
         colour = style.WARN
     elif f.status == "new":
-        colour = style.ORANGE
+        colour = style.ACCENT
     else:
         colour = style.MUTED
     tip = "\n".join([f.detail] + [w for w in f.warnings if w != f.detail]) or None
-    return _item(text, bold=f.status in ("new", "older") or bool(extra), colour=colour, tip=tip)
-
-
-def _item(text, tint: QColor | None = None, bold: bool = False, right: bool = False,
-          colour: str | None = None, tip: str | None = None) -> QTableWidgetItem:
-    it = QTableWidgetItem("" if text is None else str(text))
-    it.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
-    if tint is not None:
-        it.setBackground(QBrush(tint))
-        it.setForeground(QBrush(INK))
-    if colour:
-        it.setForeground(QBrush(QColor(colour)))
-    if bold:
-        f = it.font()
-        f.setBold(True)
-        it.setFont(f)
-    if right:
-        it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-    if tip:
-        it.setToolTip(tip)
-    return it
-
-
-def _table(headers: list[str], stretch: int) -> QTableWidget:
-    t = QTableWidget(0, len(headers))
-    t.setHorizontalHeaderLabels(headers)
-    t.verticalHeader().setVisible(False)
-    t.verticalHeader().setDefaultSectionSize(24)
-    t.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-    t.setWordWrap(False)
-    t.setShowGrid(False)
-    h = t.horizontalHeader()
-    h.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-    h.setSectionResizeMode(stretch, QHeaderView.ResizeMode.Stretch)
-    h.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-    return t
-
-
-def _fit_columns(t: QTableWidget) -> None:
-    """Size every column to its contents (plus padding; Qt under-measures bold text), once filled.
-    Columns stay draggable."""
-    t.resizeColumnsToContents()
-    h = t.horizontalHeader()
-    for i in range(t.columnCount()):
-        if h.sectionResizeMode(i) != QHeaderView.ResizeMode.Stretch:
-            t.setColumnWidth(i, t.columnWidth(i) + 18)
-
-
-class _ElidedLabel(QLabel):
-    """A one-line label that shortens long text in the middle rather than widening its window."""
-
-    def __init__(self, text: str, name: str):
-        super().__init__(text)
-        self.setObjectName(name)
-        self.setMinimumWidth(40)
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-
-    def paintEvent(self, e) -> None:
-        p = QPainter(self)
-        p.setPen(self.palette().color(self.foregroundRole()))
-        text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideMiddle, self.width())
-        p.drawText(self.rect(), int(self.alignment()), text)
-
-
-def _label(text: str = "", name: str | None = None, selectable: bool = False) -> QLabel:
-    lb = QLabel(text)
-    if name:
-        lb.setObjectName(name)
-    if selectable:
-        lb.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-    return lb
-
-
-def _open_file(path: Path) -> None:
-    os.startfile(path)  # type: ignore[attr-defined]  (Windows)
+    return qc.item(text, bold=f.status in ("new", "older") or bool(extra), colour=colour, tip=tip)
 
 
 # --------------------------------------------------------------------------- window
@@ -274,7 +196,7 @@ class MainWindow(QMainWindow):
         self.task: Task | None = None
         self.report: Report | None = None
         self.plan: Plan | None = None  # the last preview or build
-        self.opener: Callable[[Path], None] = _open_file  # replaced in tests
+        self.opener: Callable[[Path], None] = qc.open_path  # replaced in tests
 
         self._job = ""
         self._step: str | None = None
@@ -300,7 +222,7 @@ class MainWindow(QMainWindow):
         v.setSpacing(8)
 
         row = QHBoxLayout()
-        row.addWidget(_label("Project", "title"))
+        row.addWidget(qc.label("Project", "title"))
         self.project_box = QComboBox()
         self.project_box.setMinimumWidth(480)
         self.project_box.setItemDelegate(QStyledItemDelegate(self.project_box))  # so the list's highlight follows the style sheet
@@ -348,8 +270,8 @@ class MainWindow(QMainWindow):
         inputs = QGroupBox("Input files")
         iv = QVBoxLayout(inputs)
         where = QHBoxLayout()
-        where.addWidget(_label("Project folder", "muted"))
-        self.project_folder_label = _label("-", selectable=True)
+        where.addWidget(qc.label("Project folder", "muted"))
+        self.project_folder_label = qc.label("-", selectable=True)
         self.project_folder_label.setToolTip(
             "The folder that holds the project file (.dset.yaml). File patterns in the project are looked "
             "for from here; the Folder column below says where each file is found, relative to it.")
@@ -360,10 +282,10 @@ class MainWindow(QMainWindow):
             lambda: self.recipe_path is not None and self.opener(self.recipe_path.parent))
         where.addWidget(self.project_open_btn)
         iv.addLayout(where)
-        self.inputs_hint = _label("", "muted")
+        self.inputs_hint = qc.label("", "muted")
         self.inputs_hint.setVisible(False)
         iv.addWidget(self.inputs_hint)
-        self.inputs_table = _table(["Source", "File", "Folder", "Placement", "Pages", "Sheet numbers from",
+        self.inputs_table = qc.table(["Source", "File", "Folder", "Placement", "Pages", "Sheet numbers from",
                                     "Modified", "Since last build"], stretch=1)
         # Always tall enough for every file: no scrollbars; long names are shortened in the middle
         # (the full path is in the tooltip).
@@ -406,8 +328,8 @@ class MainWindow(QMainWindow):
         output = QGroupBox("Output")
         og = QGridLayout(output)
         og.setColumnStretch(1, 1)
-        og.addWidget(_label("Folder", "muted"), 0, 0)
-        self.output_label = _label("-", selectable=True)
+        og.addWidget(qc.label("Folder", "muted"), 0, 0)
+        self.output_label = qc.label("-", selectable=True)
         og.addWidget(self.output_label, 0, 1)
         self.output_choose_btn = QPushButton("Choose…")
         self.output_choose_btn.setToolTip("Pick where builds are written; saved in the project's recipe")
@@ -417,11 +339,11 @@ class MainWindow(QMainWindow):
         self.output_open_btn.clicked.connect(self.open_output_folder)
         og.addWidget(self.output_choose_btn, 0, 2)
         og.addWidget(self.output_open_btn, 0, 3)
-        og.addWidget(_label("Next build", "muted"), 1, 0)
-        self.next_label = _label("-", selectable=True)
+        og.addWidget(qc.label("Next build", "muted"), 1, 0)
+        self.next_label = qc.label("-", selectable=True)
         og.addWidget(self.next_label, 1, 1, 1, 3)
-        og.addWidget(_label("Last build", "muted"), 2, 0)
-        self.newest_label = _label("-", selectable=True)
+        og.addWidget(qc.label("Last build", "muted"), 2, 0)
+        self.newest_label = qc.label("-", selectable=True)
         og.addWidget(self.newest_label, 2, 1)
         self.newest_btn = QPushButton("Open last build")
         self.newest_btn.setObjectName("accent")
@@ -434,40 +356,19 @@ class MainWindow(QMainWindow):
         og.addWidget(self.check_last_btn, 2, 3)
         wv.addWidget(output)
 
-        self.busy_panel = QFrame()
-        self.busy_panel.setObjectName("busy")
-        bp = QVBoxLayout(self.busy_panel)
-        head = QHBoxLayout()
-        self.busy_title = _label("", "title")
-        f = self.busy_title.font()
-        f.setPointSizeF(f.pointSizeF() * 1.15)
-        self.busy_title.setFont(f)
-        self.busy_time = QLabel("")
-        head.addWidget(self.busy_title, 1)
-        head.addWidget(self.busy_time)
-        bp.addLayout(head)
-        self.busy_bar = QProgressBar()
-        self.busy_bar.setTextVisible(True)
-        bp.addWidget(self.busy_bar)
-        self.busy_step = QLabel("")
-        self.busy_step.setWordWrap(True)
-        bp.addWidget(self.busy_step)
-        self.busy_panel.setVisible(False)
+        self.busy_panel = qc.BusyPanel()
+        self.busy_title, self.busy_step, self.busy_bar = self.busy_panel.title, self.busy_panel.step, self.busy_panel.bar
         wv.addWidget(self.busy_panel)
-        self._clock = QElapsedTimer()
-        self._ticker = QTimer(self)
-        self._ticker.setInterval(500)
-        self._ticker.timeout.connect(self._tick)
 
         self.tabs = QTabWidget()
-        self.pages_table = _table(["#", "Sheet", "Title", "Source", "Source page", "Size"], stretch=2)
+        self.pages_table = qc.table(["#", "Sheet", "Title", "Source", "Source page", "Size"], stretch=2)
         self.tabs.addTab(self.pages_table, "Page order")
 
         check_tab = QWidget()
         sv = QVBoxLayout(check_tab)
         sv.setContentsMargins(6, 6, 6, 6)
         bar = QHBoxLayout()
-        bar.addWidget(_label("Check", "muted"))
+        bar.addWidget(qc.label("Check", "muted"))
         self.check_target = QComboBox()
         self.check_target.setItemDelegate(QStyledItemDelegate(self.check_target))
         for data in ("build", "revit", "pdf"):
@@ -490,14 +391,11 @@ class MainWindow(QMainWindow):
         self.problems_only.toggled.connect(self._filter_report)
         top.addWidget(self.problems_only)
         sv.addLayout(top)
-        self.sheets_table = _table(["Sheet", "Revit sheet index", "PDF bookmark", "PDF page", "Status"], stretch=1)
+        self.sheets_table = qc.table(["Sheet", "Revit sheet index", "PDF bookmark", "PDF page", "Status"], stretch=1)
         sv.addWidget(self.sheets_table)
         self.tabs.addTab(check_tab, "Check output")
 
-        self.log_view = QPlainTextEdit()
-        self.log_view.setReadOnly(True)
-        self.log_view.setMaximumBlockCount(5000)
-        self.log_view.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        self.log_view = qc.LogView(INFO.log)
 
         wv.addWidget(self.tabs, 1)
 
@@ -524,15 +422,8 @@ class MainWindow(QMainWindow):
         """File, Build and Help. The shortcuts live here, so the menus show them."""
         bar = self.menuBar()
 
-        def act(menu, text: str, slot, shortcut: str | None = None, tip: str = "") -> QAction:
-            a = QAction(text, self)
-            if shortcut:
-                a.setShortcut(QKeySequence(shortcut))
-            if tip:
-                a.setStatusTip(tip)
-            a.triggered.connect(lambda _checked=False: slot())
-            menu.addAction(a)
-            return a
+        def act(menu, text, slot, shortcut=None, tip=""):
+            return qc.action(menu, self, text, slot, shortcut, tip)
 
         f = bar.addMenu("&File")
         self.act_new = act(f, "&New project…", self.new_project, "Ctrl+N", "Start a project from a folder of PDFs")
@@ -555,13 +446,7 @@ class MainWindow(QMainWindow):
         self.act_open_last = act(b, "Open &last build", self.open_newest)
         self.act_open_folder = act(b, "Open output &folder", self.open_output_folder)
 
-        h = bar.addMenu("&Help")
-        act(h, "&User guide", lambda: self.open_url(support.GUIDE_URL), "F1", "The README, on GitHub")
-        act(h, "&Report a problem…", lambda: self.open_url(support.ISSUES_URL), tip="GitHub issues")
-        act(h, "Open &log folder", lambda: self.opener(support.log_dir()),
-            tip="Where the app writes what it did, and any errors")
-        h.addSeparator()
-        act(h, f"&About {support.APP}", self.show_about)
+        qc.add_help_menu(self, INFO, self.show_about, lambda p: self.opener(p))
 
         for m in (f, e, b):  # enabled like the matching buttons, checked as the menu opens
             m.aboutToShow.connect(self._sync_menus)
@@ -579,93 +464,32 @@ class MainWindow(QMainWindow):
         self.act_undo.setText(f"&Undo: {self._undo[-1][2]}" if self._undo else "&Undo")
         self.recent_menu.setEnabled(idle and bool(self.recent_menu.actions()))
 
-    def open_url(self, url: str) -> None:
-        QDesktopServices.openUrl(QUrl(url))
-
     def show_about(self) -> None:
-        d = support.AboutDialog(self, ICON.with_suffix(".svg"), support.licence_file())
-        self._run_dialog(d)
+        self._run_dialog(qc.AboutDialog(INFO, self, lambda p: self.opener(p)))
 
     def _build_start_page(self) -> QWidget:
         """What the window shows before a project is open: what a project is, the two ways in, and
         the recent projects."""
-        page = QWidget()
-        outer = QHBoxLayout(page)
-        col = QVBoxLayout()
-        col.setSpacing(10)
-        outer.addStretch(1)
-        outer.addLayout(col, 3)
-        outer.addStretch(1)
-
-        col.addStretch(1)
-        head = _label("PDF Drawing Set", "title")
-        f = head.font()
-        f.setPointSizeF(f.pointSizeF() * 1.8)
-        head.setFont(f)
-        col.addWidget(head)
-        about = QLabel(START_TEXT)
-        about.setWordWrap(True)
-        col.addWidget(about)
-        col.addSpacing(10)
-
-        def choice(button: QPushButton, text: str) -> None:
-            f = button.font()
-            f.setPointSizeF(f.pointSizeF() * 1.2)
-            button.setFont(f)
-            button.setMinimumHeight(44)
-            button.setMinimumWidth(200)
-            row = QHBoxLayout()
-            row.addWidget(button)
-            lb = QLabel(text)
-            lb.setWordWrap(True)
-            row.addWidget(lb, 1)
-            col.addLayout(row)
-
-        self.start_new_btn = QPushButton("New project…")
-        self.start_new_btn.setObjectName("accent")
+        page = qc.StartPage("PDF Drawing Set", START_TEXT, "Recent projects")
+        self.start_new_btn = page.add_choice(
+            "New project…", "Start from a folder of PDFs: the Revit export and the consultants' sets. It works "
+            "out which is which and where each goes, and writes the project file in that folder. You can change "
+            "anything afterwards.", accent=True)
         self.start_new_btn.clicked.connect(lambda: self.new_project())
-        choice(self.start_new_btn, "Start from a folder of PDFs: the Revit export and the consultants' sets. "
-                                   "It works out which is which and where each goes, and writes the project "
-                                   "file in that folder. You can change anything afterwards.")
-        self.start_open_btn = QPushButton("Open project…")
+        self.start_open_btn = page.add_choice(
+            "Open project…", "Open a project file (.dset.yaml) you made before. You can also drop one, or its "
+            "folder, on this window.")
         self.start_open_btn.clicked.connect(lambda: self.choose_project())
-        choice(self.start_open_btn, "Open a project file (.dset.yaml) you made before. "
-                                    "You can also drop one, or its folder, on this window.")
-
-        col.addSpacing(10)
-        self.start_recent_label = _label("Recent projects", "title")
-        col.addWidget(self.start_recent_label)
-        # Each recent project is a card: its name, its project file, and "Open"; the card lights up
-        # under the mouse and the pointer becomes a hand, so it reads as something to click.
-        self.start_recent = QListWidget()
-        self.start_recent.setObjectName("recent")
-        self.start_recent.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.start_recent.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.start_recent.setMouseTracking(True)
-        self.start_recent.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
-        self.start_recent.itemClicked.connect(lambda it: self.open_project(it.data(Qt.ItemDataRole.UserRole)))
-        col.addWidget(self.start_recent)
-        col.addStretch(1)
+        self.start_recent, self.start_recent_label = page.recent, page.recent_label
+        page.recent_chosen.connect(self.open_project)
         return page
 
     # ----------------------------------------------------------------- log
 
     def log(self, text: str, kind: str | None = None) -> None:
-        """One or more lines with a time stamp. kind: info, job, step, done, warn or error (by
-        default worked out from the text)."""
-        if kind is None:
-            kind = ("error" if text.startswith(("ERROR", "Unexpected error")) else
-                    "warn" if text.startswith("WARNING") else "info")
-        colour = {"job": style.ORANGE, "step": style.MUTED, "done": style.OK, "warn": style.WARN,
-                  "error": style.ERROR}.get(kind, style.TEXT)
-        support.log.log({"warn": logging.WARNING, "error": logging.ERROR}.get(kind, logging.INFO), "%s", text)
-        stamp = datetime.now().strftime("%H:%M:%S")
-        for i, line in enumerate(text.splitlines() or [""]):
-            body = re.sub(r" {2,}", lambda m: "&nbsp;" * len(m.group()), html.escape(line))
-            weight = "font-weight:600;" if kind in ("job", "error") else ""
-            self.log_view.appendHtml(
-                f'<span style="color:{style.MUTED}">{stamp if i == 0 else "&nbsp;" * len(stamp)}</span>'
-                f'&nbsp;&nbsp;<span style="color:{colour};{weight}">{body}</span>')
+        """One or more lines with a time stamp, also in the log file. kind: info, job, step, done,
+        warn or error (by default worked out from the text)."""
+        self.log_view.add(text, kind)
 
     def _end_step(self, at: float) -> None:
         if self._step is None:
@@ -702,25 +526,11 @@ class MainWindow(QMainWindow):
         if busy:
             for b in (self.edit_btn, self.add_btn, self.remove_btn, self.up_btn, self.down_btn, self.settings_btn):
                 b.setEnabled(False)
-        self.busy_panel.setVisible(busy)
         if busy:
             self.status_label.setText(what + "…")
-            self.busy_title.setText(what + "…")
-            self.busy_step.setText("Starting")
-            self.busy_bar.setRange(0, 0)  # moving bar until there is something to count
-            self.busy_time.setText("")
-            self._clock.start()
-            self._ticker.start()
-            if QApplication.overrideCursor() is None:
-                QApplication.setOverrideCursor(Qt.CursorShape.BusyCursor)
+            self.busy_panel.start(what)
         else:
-            self._ticker.stop()
-            while QApplication.overrideCursor() is not None:
-                QApplication.restoreOverrideCursor()
-
-    def _tick(self) -> None:
-        secs = self._clock.elapsed() // 1000
-        self.busy_time.setText(f"{secs // 60}:{secs % 60:02d}")
+            self.busy_panel.stop()
 
     def _progress(self, step: str, done: int, total: int, at: float | None = None) -> None:
         at = time.monotonic() if at is None else at
@@ -729,13 +539,7 @@ class MainWindow(QMainWindow):
             self._step = step
             self._step_at = at
         self._step_total = total
-        self.busy_step.setText(step)
-        if total > 0:
-            self.busy_bar.setRange(0, total)
-            self.busy_bar.setValue(min(done + 1, total))
-            self.busy_bar.setFormat("page %v of %m")
-        else:
-            self.busy_bar.setRange(0, 0)
+        self.busy_panel.progress(step, done, total)
 
     def _start(self, what: str, fn: Callable, *args, then: Callable) -> bool:
         if self.task is not None:
@@ -795,50 +599,17 @@ class MainWindow(QMainWindow):
     def _load_recent(self) -> None:
         self.project_box.blockSignals(True)
         self.project_box.clear()
-        self.start_recent.clear()
         if self.recipe_path is None:
             self.project_box.addItem("Choose a project…", None)
         for rp in self.recent():
-            name = project_name(Path(rp))
-            self.project_box.addItem(f"{name}    —    {rp}", rp)
-            it = QListWidgetItem()
-            it.setData(Qt.ItemDataRole.UserRole, rp)
-            it.setData(Qt.ItemDataRole.AccessibleTextRole, f"Open {name}, {rp}")
-            it.setToolTip(f"Open {rp}")
-            card = self._recent_card(name, rp)
-            it.setSizeHint(QSize(0, card.sizeHint().height()))  # as wide as the list, no wider
-            self.start_recent.addItem(it)
-            self.start_recent.setItemWidget(it, card)
+            self.project_box.addItem(f"{project_name(Path(rp))}    —    {rp}", rp)
+        self.start_page.set_recent((project_name(Path(rp)), rp, rp) for rp in self.recent())
         self.recent_menu.clear()
         for rp in self.recent():
             a = self.recent_menu.addAction(f"{project_name(Path(rp))}    —    {rp}")
             a.triggered.connect(lambda _checked=False, rp=rp: self.open_project(rp))
         self.project_box.setCurrentIndex(0)  # the current project is always first once one is open
         self.project_box.blockSignals(False)
-        has = self.start_recent.count() > 0
-        if has:  # tall enough for every recent project, no taller
-            rows = sum(self.start_recent.item(i).sizeHint().height() + 6 for i in range(self.start_recent.count()))
-            self.start_recent.setFixedHeight(rows + 2 * self.start_recent.frameWidth() + 4)
-        self.start_recent.setVisible(has)
-        self.start_recent_label.setVisible(has)
-
-    def _recent_card(self, name: str, path: str) -> QWidget:
-        card = QWidget()
-        card.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)  # clicks go to the list
-        card.setStyleSheet("background: transparent;")
-        h = QHBoxLayout(card)
-        h.setContentsMargins(12, 7, 12, 7)
-        text = QVBoxLayout()
-        text.setSpacing(1)
-        title = _label(name, "recentName")
-        f = title.font()
-        f.setPointSizeF(f.pointSizeF() * 1.1)
-        title.setFont(f)
-        text.addWidget(title)
-        text.addWidget(_ElidedLabel(path, "recentPath"))  # long paths shortened in the middle
-        h.addLayout(text, 1)
-        h.addWidget(_label("Open  ›", "recentOpen"))
-        return card
 
     def _recent_chosen(self, index: int) -> None:
         rp = self.project_box.itemData(index)
@@ -1333,27 +1104,27 @@ class MainWindow(QMainWindow):
                     problem = f"missing: nothing matches {src.file}"
             if name == PRIMARY:
                 self._revit_file = path.name if path is not None else None
-            cells = [_item(label, tints.get(name), bold=True)]
+            cells = [qc.item(label, tints.get(name), bold=True)]
             if path is not None:
-                cells += [_item(path.name, tip=f"{path}\nrecipe pattern: {src.file}"),
-                          _item(relative_folder(path.parent, r.base), colour=style.MUTED, tip=str(path.parent))]
+                cells += [qc.item(path.name, tip=f"{path}\nrecipe pattern: {src.file}"),
+                          qc.item(relative_folder(path.parent, r.base), colour=style.MUTED, tip=str(path.parent))]
             else:
-                cells += [_item(problem, bold=True, colour=style.ERROR, tip=f"in {r.base}"), _item("")]
-            cells.append(_item("core set" if pos is None else placement(pos), colour=style.MUTED))
+                cells += [qc.item(problem, bold=True, colour=style.ERROR, tip=f"in {r.base}"), qc.item("")]
+            cells.append(qc.item("core set" if pos is None else placement(pos), colour=style.MUTED))
             if doc is not None:
                 total = len(doc.info.pages)
                 used = sum(1 for e in p.entries if e.source == name)
-                cells.append(_item(str(total) if used == total else f"{used} of {total}", right=True))
+                cells.append(qc.item(str(total) if used == total else f"{used} of {total}", right=True))
                 how = {"labels": "Revit page labels", "text": "title blocks", "none": "none found"}.get(
                     doc.info.method, doc.info.method.replace("labels", "page labels"))
-                cells.append(_item(how, colour=style.WARN if doc.info.method == "none" else None))
+                cells.append(qc.item(how, colour=style.WARN if doc.info.method == "none" else None))
             else:
-                cells += [_item("…" if path is not None else "", right=True, colour=style.MUTED), _item("")]
-            cells.append(_item(_stamp(path) if path is not None else "", colour=style.MUTED))
+                cells += [qc.item("…" if path is not None else "", right=True, colour=style.MUTED), qc.item("")]
+            cells.append(qc.item(_stamp(path) if path is not None else "", colour=style.MUTED))
             cells.append(_fresh_item(self._fresh.get(name)))
             for col, it in enumerate(cells):
                 t.setItem(row, col, it)
-        _fit_columns(t)
+        qc.fit_columns(t)
         self._fit_inputs_height()
         self._refresh_check_choices()
         t.setVisible(True)
@@ -1385,9 +1156,9 @@ class MainWindow(QMainWindow):
             source = "Revit export" if e.source == PRIMARY else e.source
             for col, (text, right) in enumerate([(i + 1, True), (e.sheet_id or "-", False), (title, False),
                                                  (source, False), (e.page_index + 1, True), (e.size, False)]):
-                t.setItem(i, col, _item(text, tint, bold=col == 1, right=right))
+                t.setItem(i, col, qc.item(text, tint, bold=col == 1, right=right))
         t.setUpdatesEnabled(True)
-        _fit_columns(t)
+        qc.fit_columns(t)
 
         if p.removed:
             self.log("Removed from the Revit export: "
@@ -1438,9 +1209,9 @@ class MainWindow(QMainWindow):
             page = r.page + 1 if r.page is not None else "-"
             for col, (text, right) in enumerate([(r.sheet_id or "-", False), (r.index_name or "", False),
                                                  (r.bookmark or "", False), (page, True), (r.status, False)]):
-                t.setItem(i, col, _item(text, tint, bold=col == 0 or (col == 4 and r.problem), right=right))
+                t.setItem(i, col, qc.item(text, tint, bold=col == 0 or (col == 4 and r.problem), right=right))
         t.setUpdatesEnabled(True)
-        _fit_columns(t)
+        qc.fit_columns(t)
         self._filter_report()
 
         self.log(f"Check of {rep.path.name}:")
@@ -1492,33 +1263,15 @@ class MainWindow(QMainWindow):
         super().closeEvent(e)
 
 
-ICON = Path(__file__).resolve().parent / "dset.ico"
-
-
 def app_icon() -> QIcon:
-    return QIcon(str(ICON))
-
-
-def _own_taskbar_button() -> None:
-    """Give dset its own taskbar button and icon instead of grouping under python.exe."""
-    if sys.platform == "win32":
-        try:
-            import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("dset.drawingset.gui")
-        except (AttributeError, OSError):
-            pass
+    return QIcon(str(INFO.icon))
 
 
 def run(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    _own_taskbar_button()
-    app = QApplication.instance() or QApplication([sys.argv[0]])
-    app.setApplicationName("dset")
-    app.setWindowIcon(app_icon())
-    style.apply(app)
-    support.setup_logging()
+    app = qc.start_app(INFO)
     w = MainWindow()
-    support.install_excepthook(lambda: w, _open_file)
+    qc.install_excepthook(INFO, lambda: w)
     w.show()
     if argv:  # a project named on the command line; otherwise the user picks one
         w.open_project(argv[0])

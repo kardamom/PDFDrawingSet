@@ -643,27 +643,28 @@ def test_open_recent_menu(window, project):
 
 def test_about_box_has_the_legal_notices(window):
     from dset import __version__
-    from dset.gui import support
+    from dset.gui.support import INFO
     seen = []
     window.dialog_runner = lambda d: seen.append(d) or False
     window.show_about()
     text = seen[0].text.text()
     assert f"Version {__version__}" in text and "GNU Affero General Public License" in text
-    assert "absolutely no warranty" in text and support.SOURCE_URL in text
+    assert "free software" in text and "absolutely no warranty" in text and INFO.source_url in text
     assert "PyMuPDF" in seen[0].versions and "Qt" in seen[0].versions
-    assert support.licence_file() is not None
+    assert INFO.licence_file is not None and INFO.licence_file.is_file()
 
 
 def test_unexpected_errors_are_logged_and_shown(window, tmp_path, monkeypatch):
     import logging
     import sys
-    from dset.gui import support
-    path = support.setup_logging(tmp_path / "logs")
+    from dset.gui import qt_common
+    from dset.gui.support import INFO
+    path = qt_common.setup_logging(INFO, tmp_path / "logs")
     shown = []
-    monkeypatch.setattr(support, "show_error", lambda parent, report, opener: shown.append(report))
+    monkeypatch.setattr(qt_common, "show_error", lambda info, parent, report, opener: shown.append(report))
     old = sys.excepthook
     try:
-        support.install_excepthook(lambda: window, window.opener)
+        qt_common.install_excepthook(INFO, lambda: window, window.opener)
         try:
             raise ValueError("something odd")
         except ValueError:
