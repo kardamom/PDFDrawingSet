@@ -5,9 +5,18 @@ drawing set, in sheet order, with bookmarks and page labels, and checks it again
 cover. Each set is saved as a project, so it can be rebuilt in one step whenever a consultant sends a new
 revision. See [SPEC.md](SPEC.md) for the design.
 
-Windows, Python 3.10+.
+Windows 10 or 11.
 
-## Install (once)
+## Install
+
+Run `PDF-Drawing-Set-<version>-setup.exe`. It installs for your user account without needing admin
+rights, adds **PDF Drawing Set** to the Start menu, and puts it under **Open with** for `.yaml` files.
+Windows may warn that the publisher is unknown, because the installer isn't code-signed: click **More info**,
+then **Run anyway**. Uninstall it from Windows Settings > Apps.
+
+## Run from source (developers)
+
+Needs Python 3.10+.
 
 ```
 python -m venv .venv
@@ -184,6 +193,27 @@ Projects\
 ```
 
 Project folders live outside this repository, so real client work never ends up in it.
+
+## Building the installer
+
+`packaging\installer.cmd` builds `dist\installer\PDF-Drawing-Set-<version>-setup.exe` (about 45 MB). The
+**version** is set in one place, `__version__` in `dset\__init__.py`; the **author** (name and email) is
+the `authors` line in `pyproject.toml`. Both go into the installer, Windows' Apps list and the `.exe` files'
+Properties > Details. It needs, once:
+
+- PyInstaller: `.venv\Scripts\pip install -e .[gui,build]` (or `uv pip install -e .[gui,build]`);
+- Inno Setup 6: `winget install JRSoftware.InnoSetup`.
+
+It first runs `packaging\build.cmd`, which makes `dist\PDF Drawing Set\`: a folder that runs without
+Python, with the window app (`PDF Drawing Set.exe`) and the command line (`dset.exe`) side by side, about
+130 MB (`packaging\dset.spec`). Then it wraps that folder with `packaging\installer.iss`.
+
+In a project made by the installed app, `Build.cmd` and `Sheets.cmd` call that app's own `dset.exe`.
+Windows associates files by their last extension only, so `.dset.yaml` can't open the app on a
+double-click without taking over every `.yaml` file; the installer adds it to **Open with** instead.
+
+The app is AGPL-licensed: when you hand out the installer, also point people to the source
+(github.com/kardamom/PDFDrawingSet).
 
 ## Tests
 

@@ -13,7 +13,9 @@ set "COLOUR=0A"
 rem COLOUR: background+text digits (see `color /?`). 5F = purple background, bright white text.
 
 set "ROOT=%~dp0.."
-set "DSET=%ROOT%\.venv\Scripts\dset.exe"
+rem dset.exe: beside the installed app (this file is in its _internal\scripts\), else the repository's venv.
+set "DSET=%~dp0..\..\dset.exe"
+if not exist "%DSET%" set "DSET=%ROOT%\.venv\Scripts\dset.exe"
 set "VERB=%~1"
 set "PROJ=%~2"
 set "RC=1"
@@ -39,7 +41,7 @@ title dset %VERB% - %PROJ%
 if not exist "%DSET%" (
     echo Can't find dset at:
     echo   %DSET%
-    echo The project scripts expect to live in Clients\^<project^>\Drawing Set\, with dset in Apps\PDFDrawingSet\
+    echo Reinstall PDF Drawing Set, or open the project in it and use Build there.
     goto :done
 )
 

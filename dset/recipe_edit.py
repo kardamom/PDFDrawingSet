@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 import os
+import sys
 import re
 from collections import defaultdict, deque
 from datetime import datetime
@@ -456,8 +457,10 @@ call "{runner}" {cmd} "%~dp0."
 
 def _write_cmds(folder: Path) -> list[str]:
     try:
+        if getattr(sys, "frozen", False):  # the installed app: its own folder, wherever the project is
+            raise ValueError
         runner = "%~dp0" + os.path.relpath(SCRIPTS, folder)
-    except ValueError:  # another drive
+    except ValueError:  # another drive, or the installed app
         runner = str(SCRIPTS)
     written = []
     for name, cmd, what in [("Build.cmd", "build", "build this project's combined drawing set"),

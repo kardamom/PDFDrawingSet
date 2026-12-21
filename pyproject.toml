@@ -4,7 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dset"
-version = "0.1.0"
+dynamic = ["version"]          # the version is set in one place: __version__ in dset/__init__.py
+# Who made it: shown as the publisher in the installer and Windows' Apps list, and in the
+# .exe files' Properties > Details. Uncomment and fill in (the repository is public).
+authors = [{ name = "David Wright" }]
 description = "Assemble architectural drawing sets from a primary PDF plus consultant PDFs, driven by a reusable recipe."
 requires-python = ">=3.10"
 license = { text = "AGPL-3.0-only" }
@@ -18,12 +21,16 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest"]
 gui = ["PySide6-Essentials>=6.6"]
+build = ["pyinstaller>=6.10"]    # packaging\build.cmd: the downloadable app
 
 [project.scripts]
 dset = "dset.cli:main"
 
 [project.gui-scripts]
 dset-gui = "dset.gui:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "dset.__version__" }
 
 [tool.setuptools]
 packages = ["dset", "dset.gui"]
