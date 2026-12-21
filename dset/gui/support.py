@@ -172,8 +172,8 @@ class AboutDialog(QDialog):
         self.text = QLabel(
             f"<h2 style='margin:0'>{APP}</h2>"
             f"<p>Version {__version__}</p>"
-            f"<p>Combines the Revit sheet export with the consultants' PDFs into one drawing set, "
-            f"and checks it against the sheet index on the cover.</p>"
+            f"<p>Combines a Revit sheet export with consultants' PDFs into one drawing set, "
+            f"and checks it against a Revit sheet index on the cover.</p>"
             f"<p>Copyright © {COPYRIGHT_YEAR}{' ' + who if who else ''}</p>"
             f"<p>This program is free software: you can redistribute it and/or modify it under the terms of "
             f"the <a href='{LICENCE_URL}'>GNU Affero General Public License, version 3</a>. It comes with "
