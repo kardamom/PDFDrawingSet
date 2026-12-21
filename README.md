@@ -35,6 +35,9 @@ Start the window with:
 
 ## Using the window
 
+The pictures show a made-up project, "123 Main St"; `docs\make_screenshots.py` draws them again after the
+window changes.
+
 ### Projects
 
 A project is its `.dset.yaml` file, the way a document is its `.docx`. It says which PDFs to use, where
@@ -45,6 +48,8 @@ The window starts on a page that explains this, with:
 - **New project…**: start from a folder of PDFs (see [New project](#new-project) below);
 - **Open project…**: pick a `.dset.yaml` you made before;
 - your **Recent projects**: click one to open it.
+
+![The start page: New project, Open project and recent projects](docs/images/start-page.png)
 
 Dropping a `.dset.yaml`, or its folder, on the window opens it too. Once a project is open, the list at the
 top of the window switches between recent projects.
@@ -65,6 +70,8 @@ used (each build records its inputs in the PDF's own metadata). It also warns wh
 moments ago (*being written?*, e.g. Revit is still exporting), or when a newer PDF matching its name sits
 in its folder, the project folder or up to two folders above (*newer file nearby*). A red line beside
 **Build** sums up any warnings; hover it for details. Build doesn't ask, it notes them in the log.
+
+![An open project: Input files, Output and the page order](docs/images/project.png)
 
 ### Preview and build
 
@@ -87,6 +94,8 @@ A build checks itself. To check again, pick the last build, the Revit export or 
 the top of **Check output** and click **Check**. The Output panel's **Check** checks the last build, and
 dropping a PDF on the window checks that PDF.
 
+![Check output after a build, with three structural sheets the cover's sheet list doesn't include](docs/images/check-output.png)
+
 ### Editing a project
 
 Double-click a row in Input files (or select it and click **Edit…**) to change that source:
@@ -100,10 +109,14 @@ Double-click a row in Input files (or select it and click **Edit…**) to change
 - for consultant sets, its placement: after, before or replacing a Revit sheet or a pattern like `A*`,
   after a page number, at the start or at the end. The list offers the Revit export's sheet numbers.
 
+![Editing a consultant set: folder, file pattern, placement](docs/images/edit-source.png)
+
 **Add consultant…**, **Remove** and **Move up/down** change the list of consultant sets. **Project
 settings…** covers the project file's location (changing it moves the file and keeps its paths
 pointing at the same PDFs), the project name, the address, the output file name, bookmarks and page
 labels.
+
+![Project settings](docs/images/project-settings.png)
 
 Every save keeps the project file's comments and layout, is checked by reading the file back (a bad edit
 is undone), and runs a new preview.
@@ -132,6 +145,10 @@ Ctrl+N new project, Ctrl+W close project, Ctrl+Z undo, F1 user guide.
 Every change to a project is saved straight away. **Edit > Undo** puts the project file back as it was before
 the last change, one step at a time, up to 30 steps, including a move of the project file. The history is
 kept while the project is open.
+
+**Help > About** shows the version, the licence and where the source is:
+
+![The About box](docs/images/about.png)
 
 ### If something goes wrong
 
@@ -316,6 +333,13 @@ double-click without taking over every `.yaml` file; the installer adds it to **
 
 The app is AGPL-licensed: when you hand out the installer, also point people to the source
 (github.com/kardamom/PDFDrawingSet).
+
+## Screenshots
+
+The README's pictures come from `.venv\Scripts\python docs\make_screenshots.py`. It builds the made-up
+123 Main St project from the sample PDF in `build\demo\` (removed afterwards), draws each screen
+off-screen and writes `docs\images\*.png`. Run it after changing the window, and commit the new pictures.
+Tooltips and open menus can't be captured this way.
 
 ## Tests
 
