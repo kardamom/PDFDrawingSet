@@ -3,7 +3,7 @@
 
 """dset — assemble architectural drawing sets from a recipe."""
 
-__version__ = "0.9.0"  # the one place to change the version (pyproject.toml and the installer read it)
+__version__ = "0.9.1"  # the one place to change the version (pyproject.toml and the installer read it)
 
 
 class DsetError(Exception):
