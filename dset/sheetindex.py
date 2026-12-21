@@ -50,6 +50,50 @@ class Report:
 NOT_USED = re.compile(r"^\s*(NOT\s+USED|INTENTIONALLY\s+(LEFT\s+)?BLANK|N/?A|VOID|DELETED)\s*$", re.I)
 
 
+# What a row of the check says, and what it means. The window shows the meaning when you hover a
+# status; the README's "Check output messages" lists them all. The PDF's "bookmarks" are its
+# sidebar list of sheets: that's what is compared with the Revit sheet index.
+OK = "OK"
+OK_NUMBER_ONLY = "OK (sheet number only in the PDF)"
+NOT_USED_OK = "Not used, no page expected"
+MISSING = "Missing from the PDF"
+BROKEN = "Broken link in the PDF"
+USED_NOT_USED = "In the PDF, but the Revit sheet index says not used"
+NAME_DIFFERS = "Name differs from the Revit sheet index"
+NOT_LISTED = "Not in the Revit sheet index"
+NO_NUMBER = "No sheet number"
+AND_BROKEN = ", and a broken link"  # added to NOT_LISTED / NO_NUMBER
+
+MEANING = {
+    OK: "Listed in the Revit sheet index and in the PDF, with the same name.",
+    OK_NUMBER_ONLY: "In the PDF, but its entry in the PDF's sidebar list (its bookmark) has only the sheet "
+                    "number, so there is no name to compare.",
+    NOT_USED_OK: "The Revit sheet index marks this sheet NOT USED (or similar) and the PDF has no page for it, "
+                 "as expected.",
+    MISSING: "Listed in the Revit sheet index, but no page in the PDF has this sheet number. Check that the "
+             "sheet was exported from Revit, or that the consultant's set with this sheet is in the project.",
+    BROKEN: "The PDF's sidebar entry for this sheet leads to a page that isn't in the file. Build again; if it "
+            "comes from a consultant's PDF, ask them for a new copy.",
+    USED_NOT_USED: "The Revit sheet index marks this sheet NOT USED, but the PDF has a page for it. Update the "
+                   "sheet list in Revit, or take the sheet out of the set.",
+    NAME_DIFFERS: "The sheet's name in the PDF doesn't match the Revit sheet index (both are shown). Usually it "
+                  "was renamed in one place only: correct it in Revit, or ask the consultant.",
+    NOT_LISTED: "The PDF has a page with this sheet number, but the Revit sheet index doesn't list it. Add the "
+                "sheet to the sheet list in Revit, or take it out of the set.",
+    NO_NUMBER: "A page whose sidebar entry has no sheet number dset can read, so it can't be matched with the "
+               "Revit sheet index. Check that the consultant's set has sheet numbers.",
+}
+
+
+def meaning(status: str) -> str:
+    """What a row status means, and what to do about it."""
+    base = status.removesuffix(AND_BROKEN)
+    text = MEANING.get(base, "")
+    if status != base:
+        text += " Its sidebar entry also leads to a page that isn't in the file."
+    return text
+
+
 def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", s or "").strip().upper()
 
@@ -221,51 +265,51 @@ def compare(path: Path, index_pages: int = 3) -> Report:
         not_used = bool(NOT_USED.match(e.name))
         if not hits:
             if not_used:
-                rep.rows.append(Row(e.sheet_id, e.name, None, None, "not used - no sheet expected", False))
+                rep.rows.append(Row(e.sheet_id, e.name, None, None, NOT_USED_OK, False))
             else:
-                rep.rows.append(Row(e.sheet_id, e.name, None, None, "NO PDF BOOKMARK", True))
-                add("In the Revit sheet index but no PDF bookmark", f"{e.sheet_id} {e.name}")
+                rep.rows.append(Row(e.sheet_id, e.name, None, None, MISSING, True))
+                add("In the Revit sheet index but missing from the PDF", f"{e.sheet_id} {e.name}")
             continue
         b = hits[0]
         seen_bm.update(id(h) for h in hits)
         if len(hits) > 1:
-            add("More than one PDF bookmark", f"{e.sheet_id} ({len(hits)} PDF bookmarks)")
+            add("In the PDF more than once", f"{e.sheet_id} ({len(hits)} entries in the PDF's sidebar list)")
         if b[2] is None:
-            rep.rows.append(Row(e.sheet_id, e.name, b[1], None, "PDF BOOKMARK POINTS TO NO PAGE", True))
-            add("PDF bookmark points to a page that isn't in the file", f"{e.sheet_id} {e.name}")
+            rep.rows.append(Row(e.sheet_id, e.name, b[1], None, BROKEN, True))
+            add("Broken links in the PDF (they lead to a page that isn't in the file)", f"{e.sheet_id} {e.name}")
             continue
         if not_used:
-            rep.rows.append(Row(e.sheet_id, e.name, b[1], b[2], "REVIT INDEX SAYS NOT USED, but sheet is in the PDF", True))
-            add("Marked NOT USED in the Revit sheet index but present in the PDF", f"{e.sheet_id}")
+            rep.rows.append(Row(e.sheet_id, e.name, b[1], b[2], USED_NOT_USED, True))
+            add("In the PDF, but the Revit sheet index says not used", f"{e.sheet_id}")
             continue
         bname = sheets.parse_title(b[1])[1] if b[0] else _strip_id(b[1], e.sheet_id)
         if not bname:
-            rep.rows.append(Row(e.sheet_id, e.name, b[1], b[2], "ok (PDF bookmark has number only)", False))
+            rep.rows.append(Row(e.sheet_id, e.name, b[1], b[2], OK_NUMBER_ONLY, False))
         elif _norm(bname) == _norm(e.name):
-            rep.rows.append(Row(e.sheet_id, e.name, b[1], b[2], "ok", False))
+            rep.rows.append(Row(e.sheet_id, e.name, b[1], b[2], OK, False))
         else:
-            rep.rows.append(Row(e.sheet_id, e.name, b[1], b[2], "NAME DIFFERS", True))
-            add("Name differs between Revit sheet index and PDF bookmark",
-                f"{e.sheet_id}: Revit {e.name!r} vs PDF {bname!r}")
+            rep.rows.append(Row(e.sheet_id, e.name, b[1], b[2], NAME_DIFFERS, True))
+            add("Name differs between the Revit sheet index and the PDF",
+                f"{e.sheet_id}: Revit {e.name!r}, PDF {bname!r}")
 
     # Bookmarks that the index doesn't mention, slotted in after the previous sheet in page order.
     extra = [b for b in bms if id(b) not in seen_bm]
     for b in extra:
-        status = "NOT IN REVIT SHEET INDEX" if b[0] else "NO SHEET NUMBER"
+        status = NOT_LISTED if b[0] else NO_NUMBER
         if b[2] is None:
-            status += ", points to no page"
+            status += AND_BROKEN
         rep.rows.append(Row(b[0], None, b[1], b[2], status, True))
         if b[0]:
-            add("PDF bookmark not in the Revit sheet index", f"{b[1]}" + ("" if b[2] is not None else " (no page)"))
+            add("In the PDF but not in the Revit sheet index", f"{b[1]}" + ("" if b[2] is not None else " (broken link)"))
         else:
-            add("PDF bookmarks without a sheet number", f"{b[1]}" + (f" (page {b[2] + 1})" if b[2] is not None else ""))
+            add("Pages without a sheet number", f"{b[1]}" + (f" (page {b[2] + 1})" if b[2] is not None else ""))
 
     # Order: index order vs page order, for sheets that have both.
     ordered = [r for r in rep.rows if r.index_name is not None and r.page is not None]
     last = -1
     for r in ordered:
         if r.page < last:
-            add("Out of order (PDF page order differs from the Revit sheet index)", f"{r.sheet_id} is on PDF page {r.page + 1}")
+            add("Out of order (the PDF's page order differs from the Revit sheet index)", f"{r.sheet_id} is on page {r.page + 1}")
         last = max(last, r.page)
 
     # Present rows in page order where possible, index order otherwise.
@@ -280,5 +324,5 @@ def compare(path: Path, index_pages: int = 3) -> Report:
     rep.rows = [r for _, r in sorted(enumerate(rep.rows), key=sort_key)]
     if index:
         rep.notes.append(f"Revit sheet index: the table on PDF page {index[0].page + 1}, {len(index)} entries")
-    rep.notes.append(f"PDF bookmarks:     the navigation panel, {len(bms)} bookmarks")
+    rep.notes.append(f"PDF bookmarks:     the PDF's sidebar list of sheets, {len(bms)} entries")
     return rep

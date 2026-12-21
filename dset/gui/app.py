@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 from .. import DsetError, __version__, freshness, recipe as recipe_mod, recipe_edit, sources
 from ..assemble import PRIMARY, Plan, build, display_title, plan
 from ..recipe import Anchor, Recipe
-from ..sheetindex import Report, compare
+from ..sheetindex import Report, compare, meaning
 from . import qt_common as qc, style
 from .support import INFO
 from .editor import SettingsDialog, SourceDialog
@@ -392,6 +392,10 @@ class MainWindow(QMainWindow):
         top.addWidget(self.problems_only)
         sv.addLayout(top)
         self.sheets_table = qc.table(["Sheet", "Revit sheet index", "PDF bookmark", "PDF page", "Status"], stretch=1)
+        for col, tip in [(1, "The sheet list on the cover of the Revit export"),
+                         (2, "The PDF's own list of sheets: its bookmarks, shown in a PDF viewer's sidebar"),
+                         (4, "Hover a status to see what it means")]:
+            self.sheets_table.horizontalHeaderItem(col).setToolTip(tip)
         sv.addWidget(self.sheets_table)
         self.tabs.addTab(check_tab, "Check output")
 
@@ -1198,7 +1202,7 @@ class MainWindow(QMainWindow):
         self.report = rep
         bookmarks = sum(1 for r in rep.rows if r.bookmark is not None)
         self.report_label.setText(
-            f"{rep.path.name}:  {len(rep.index)} sheets in the Revit sheet index, {bookmarks} PDF bookmarks"
+            f"{rep.path.name}:  {len(rep.index)} sheets in the Revit sheet index, {bookmarks} in the PDF's bookmarks"
             f" — {self._report_summary(rep)}")
 
         t = self.sheets_table
@@ -1209,7 +1213,8 @@ class MainWindow(QMainWindow):
             page = r.page + 1 if r.page is not None else "-"
             for col, (text, right) in enumerate([(r.sheet_id or "-", False), (r.index_name or "", False),
                                                  (r.bookmark or "", False), (page, True), (r.status, False)]):
-                t.setItem(i, col, qc.item(text, tint, bold=col == 0 or (col == 4 and r.problem), right=right))
+                t.setItem(i, col, qc.item(text, tint, bold=col == 0 or (col == 4 and r.problem), right=right,
+                                          tip=meaning(r.status) if col == 4 else None))
         t.setUpdatesEnabled(True)
         qc.fit_columns(t)
         self._filter_report()

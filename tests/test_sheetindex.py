@@ -62,13 +62,13 @@ def test_compare(tmp_path):
           ("E1.0 - ELECTRICAL PLAN", 4), ("X9.9 - EXTRA", 5), ("Calcs", 6)]
     rep = compare(make_set(tmp_path / "b.pdf", bm))
     status = {r.sheet_id: r.status for r in rep.rows}
-    assert status["A0.0"] == "ok" and status["A1.1"] == "ok"
-    assert status["A1.0"] == "NAME DIFFERS"
-    assert status["A3.2"].startswith("not used")
-    assert status["S1.0"] == "NO PDF BOOKMARK"
-    assert status["X9.9"] == "NOT IN REVIT SHEET INDEX"
-    assert set(rep.problems) == {"Name differs between Revit sheet index and PDF bookmark", "In the Revit sheet index but no PDF bookmark",
-                                 "PDF bookmark not in the Revit sheet index", "PDF bookmarks without a sheet number"}
+    assert status["A0.0"] == "OK" and status["A1.1"] == "OK"
+    assert status["A1.0"] == "Name differs from the Revit sheet index"
+    assert status["A3.2"].startswith("Not used")
+    assert status["S1.0"] == "Missing from the PDF"
+    assert status["X9.9"] == "Not in the Revit sheet index"
+    assert set(rep.problems) == {"Name differs between the Revit sheet index and the PDF", "In the Revit sheet index but missing from the PDF",
+                                 "In the PDF but not in the Revit sheet index", "Pages without a sheet number"}
 
 
 def test_out_of_order(tmp_path):
@@ -125,5 +125,19 @@ def test_compare_unreadable_sheet_number(tmp_path):
           ("A1.0-W1 - SITE WALL PLAN", 5), ("T24-1 - T24-1", 6), ("E1.1 - ELECTRICAL PLAN", 7)]
     rep = compare(make_split_set(tmp_path / "c.pdf", bm))
     status = {r.sheet_id: r.status for r in rep.rows}
-    assert status["1 OF 1"] == "ok" and status["A1.0-W1"] == "ok"
-    assert set(rep.problems) == {"In the Revit sheet index but no PDF bookmark"}
+    assert status["1 OF 1"] == "OK" and status["A1.0-W1"] == "OK"
+    assert set(rep.problems) == {"In the Revit sheet index but missing from the PDF"}
+
+
+def test_every_status_is_explained():
+    """Each status the check can give has a plain-words meaning for the window's tooltip and the README."""
+    from dset import sheetindex as si
+    statuses = [si.OK, si.OK_NUMBER_ONLY, si.NOT_USED_OK, si.MISSING, si.BROKEN, si.USED_NOT_USED,
+                si.NAME_DIFFERS, si.NOT_LISTED, si.NO_NUMBER]
+    assert set(statuses) == set(si.MEANING)
+    for st in statuses + [si.NOT_LISTED + si.AND_BROKEN, si.NO_NUMBER + si.AND_BROKEN]:
+        assert si.meaning(st), st
+        assert st[0].isupper() and (st == "OK" or not st.isupper())  # sentence case, not shouting
+    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+    for st in statuses:
+        assert st in readme, f"README's Check output messages doesn't list {st!r}"

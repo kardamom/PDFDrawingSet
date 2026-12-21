@@ -187,9 +187,34 @@ this.
 
 - **No list found:** Check output says so ("no sheet index found on the first 3 page(s)…"), and builds still
   work, without the check or the naming.
-- **Problems in the check:** a sheet in the list but not in the set ("NO PDF BOOKMARK"), a sheet in the set
-  but not in the list, a name that differs, a sheet listed twice, a "not used" sheet that is present, or
-  sheets in a different order than the list. Each problem row is red in Check output.
+- **Problems in the check:** each problem row is red in Check output, with a status from the list below.
+
+### Check output messages
+
+The check compares two lists: the **Revit sheet index** (the sheet list on the cover) and the PDF's
+**bookmarks** (its own list of sheets, shown in a PDF viewer's sidebar; the build makes one for every
+sheet). Each row gets one of these statuses; hover a status in the window to see its meaning.
+
+| Status | Problem? | What it means, and what to do |
+|---|---|---|
+| OK | no | Listed in the Revit sheet index and in the PDF, with the same name. |
+| OK (sheet number only in the PDF) | no | In the PDF, but its bookmark has only the sheet number, so there's no name to compare. |
+| Not used, no page expected | no | The index marks the sheet NOT USED (or similar) and the PDF has no page for it. |
+| Missing from the PDF | yes | Listed in the index, but no page has this sheet number. Check the sheet was exported from Revit, or that the consultant's set with it is in the project. |
+| Broken link in the PDF | yes | The sheet's bookmark leads to a page that isn't in the file. Build again; for a consultant's PDF, ask for a new copy. |
+| In the PDF, but the Revit sheet index says not used | yes | Update the sheet list in Revit, or take the sheet out of the set. |
+| Name differs from the Revit sheet index | yes | Both names are shown. Usually it was renamed in one place only: correct it in Revit or ask the consultant. |
+| Not in the Revit sheet index | yes | The PDF has this sheet but the index doesn't list it. Add it to the sheet list in Revit, or take it out of the set. |
+| No sheet number | yes | A page whose bookmark has no sheet number dset can read, so it can't be matched. Check the consultant's set has sheet numbers. |
+
+"…, and a broken link" after the last two means the bookmark also leads to a missing page.
+
+The summary under the table (and in the log) groups the problems under these headings: *In the Revit sheet
+index but missing from the PDF*, *In the PDF but not in the Revit sheet index*, *Name differs between the
+Revit sheet index and the PDF*, *Listed more than once in the Revit sheet index*, *In the PDF more than
+once*, *In the PDF, but the Revit sheet index says not used*, *Broken links in the PDF*, *Pages without a
+sheet number*, and *Out of order* (the PDF's page order differs from the index). The command line's
+`dset sheets` prints the same statuses and headings.
 
 ## The project file
 

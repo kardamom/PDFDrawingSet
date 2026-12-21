@@ -94,7 +94,7 @@ def test_sheet_index_number_name_header():
     assert idx[-1].name == "PLUMBING PLAN"
     rep = compare(SAMPLE)
     assert rep.problems == {}
-    assert all(r.status == "ok" for r in rep.rows)
+    assert all(r.status == "OK" for r in rep.rows)
 
 
 def test_sample_has_sheet_links():
@@ -154,9 +154,9 @@ def test_insert_sheets_check(built_insert):
     _, out, _ = built_insert
     rep = compare(out)
     # The generated S-sheets aren't on the sample's Revit sheet index; everything else matches.
-    assert set(rep.problems) == {"PDF bookmark not in the Revit sheet index"}
-    assert len(rep.problems["PDF bookmark not in the Revit sheet index"]) == 2
-    assert sum(r.status == "ok" for r in rep.rows) == 23
+    assert set(rep.problems) == {"In the PDF but not in the Revit sheet index"}
+    assert len(rep.problems["In the PDF but not in the Revit sheet index"]) == 2
+    assert sum(r.status == "OK" for r in rep.rows) == 23
 
 
 def test_build_is_quick(built_insert):
@@ -206,5 +206,5 @@ def test_replace_named_destination_redirected(built_replace):
 def test_replace_sheets_check(built_replace):
     _, out = built_replace
     rep = compare(out)
-    assert set(rep.problems) == {"PDF bookmark not in the Revit sheet index"}  # only V1.1 is extra
-    assert rep.problems["PDF bookmark not in the Revit sheet index"] == ["V1.1 - TOPOGRAPHIC SURVEY"]
+    assert set(rep.problems) == {"In the PDF but not in the Revit sheet index"}  # only V1.1 is extra
+    assert rep.problems["In the PDF but not in the Revit sheet index"] == ["V1.1 - TOPOGRAPHIC SURVEY"]
