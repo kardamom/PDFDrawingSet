@@ -10,6 +10,7 @@ run on a background thread so the window stays responsive during a build.
 from __future__ import annotations
 
 import html
+import logging
 import os
 import re
 import sys
@@ -21,7 +22,8 @@ from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QElapsedTimer, QSettings, QSize, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QFontDatabase, QIcon, QKeySequence, QPainter, QShortcut
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFontDatabase, QIcon, QKeySequence, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
     QHeaderView, QLabel, QListWidget, QListWidgetItem, QMainWindow, QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy,
@@ -33,7 +35,7 @@ from .. import DsetError, __version__, freshness, recipe as recipe_mod, recipe_e
 from ..assemble import PRIMARY, Plan, build, display_title, plan
 from ..recipe import Anchor, Recipe
 from ..sheetindex import Report, compare
-from . import style
+from . import style, support
 from .editor import SettingsDialog, SourceDialog
 
 MAX_RECENT = 10
@@ -483,11 +485,66 @@ class MainWindow(QMainWindow):
         self.status_label = QLabel("")
         self.statusBar().addWidget(self.status_label, 1)
 
-        QShortcut(QKeySequence("F5"), self, self.preview)
-        QShortcut(QKeySequence("Ctrl+B"), self, self.build)
-        QShortcut(QKeySequence("Ctrl+O"), self, lambda: self.choose_project())
-        QShortcut(QKeySequence("Ctrl+N"), self, lambda: self.new_project())
-        QShortcut(QKeySequence("Ctrl+K"), self, self.run_check)
+        self._build_menus()
+
+    def _build_menus(self) -> None:
+        """File, Build and Help. The shortcuts live here, so the menus show them."""
+        bar = self.menuBar()
+
+        def act(menu, text: str, slot, shortcut: str | None = None, tip: str = "") -> QAction:
+            a = QAction(text, self)
+            if shortcut:
+                a.setShortcut(QKeySequence(shortcut))
+            if tip:
+                a.setStatusTip(tip)
+            a.triggered.connect(lambda _checked=False: slot())
+            menu.addAction(a)
+            return a
+
+        f = bar.addMenu("&File")
+        self.act_new = act(f, "&New project…", self.new_project, "Ctrl+N", "Start a project from a folder of PDFs")
+        self.act_open = act(f, "&Open project…", self.choose_project, "Ctrl+O", "Open a .dset.yaml project file")
+        self.recent_menu = f.addMenu("Open &recent")
+        f.addSeparator()
+        self.act_settings = act(f, "Project &settings…", self.edit_settings)
+        f.addSeparator()
+        act(f, "E&xit", self.close, "Alt+F4")
+
+        b = bar.addMenu("&Build")
+        self.act_preview = act(b, "&Preview", self.preview, "F5", "Show the final page order without writing anything")
+        self.act_build = act(b, "&Build", self.build, "Ctrl+B", "Build the combined PDF, then check it")
+        self.act_check = act(b, "&Check", self.run_check, "Ctrl+K", "Check the PDF chosen in Check output")
+        b.addSeparator()
+        self.act_open_last = act(b, "Open &last build", self.open_newest)
+        self.act_open_folder = act(b, "Open output &folder", self.open_output_folder)
+
+        h = bar.addMenu("&Help")
+        act(h, "&User guide", lambda: self.open_url(support.GUIDE_URL), "F1", "The README, on GitHub")
+        act(h, "&Report a problem…", lambda: self.open_url(support.ISSUES_URL), tip="GitHub issues")
+        act(h, "Open &log folder", lambda: self.opener(support.log_dir()),
+            tip="Where the app writes what it did, and any errors")
+        h.addSeparator()
+        act(h, f"&About {support.APP}", self.show_about)
+
+        for m in (f, b):  # enabled like the matching buttons, checked as the menu opens
+            m.aboutToShow.connect(self._sync_menus)
+
+    def _sync_menus(self) -> None:
+        idle = self.task is None
+        for a, w in ((self.act_preview, self.preview_btn), (self.act_build, self.build_btn),
+                     (self.act_check, self.check_btn), (self.act_open_last, self.newest_btn),
+                     (self.act_open_folder, self.output_open_btn), (self.act_settings, self.settings_btn)):
+            a.setEnabled(w.isEnabled() and idle)
+        for a in (self.act_new, self.act_open):
+            a.setEnabled(idle)
+        self.recent_menu.setEnabled(idle and bool(self.recent_menu.actions()))
+
+    def open_url(self, url: str) -> None:
+        QDesktopServices.openUrl(QUrl(url))
+
+    def show_about(self) -> None:
+        d = support.AboutDialog(self, ICON.with_suffix(".svg"), support.licence_file())
+        self._run_dialog(d)
 
     def _build_start_page(self) -> QWidget:
         """What the window shows before a project is open: what a project is, the two ways in, and
@@ -561,6 +618,7 @@ class MainWindow(QMainWindow):
                     "warn" if text.startswith("WARNING") else "info")
         colour = {"job": style.ORANGE, "step": style.MUTED, "done": style.OK, "warn": style.WARN,
                   "error": style.ERROR}.get(kind, style.TEXT)
+        support.log.log({"warn": logging.WARNING, "error": logging.ERROR}.get(kind, logging.INFO), "%s", text)
         stamp = datetime.now().strftime("%H:%M:%S")
         for i, line in enumerate(text.splitlines() or [""]):
             body = re.sub(r" {2,}", lambda m: "&nbsp;" * len(m.group()), html.escape(line))
@@ -710,6 +768,10 @@ class MainWindow(QMainWindow):
             it.setSizeHint(QSize(0, card.sizeHint().height()))  # as wide as the list, no wider
             self.start_recent.addItem(it)
             self.start_recent.setItemWidget(it, card)
+        self.recent_menu.clear()
+        for rp in self.recent():
+            a = self.recent_menu.addAction(f"{project_name(Path(rp))}    —    {rp}")
+            a.triggered.connect(lambda _checked=False, rp=rp: self.open_project(rp))
         self.project_box.setCurrentIndex(0)  # the current project is always first once one is open
         self.project_box.blockSignals(False)
         has = self.start_recent.count() > 0
@@ -1347,7 +1409,9 @@ def run(argv: list[str] | None = None) -> int:
     app.setApplicationName("dset")
     app.setWindowIcon(app_icon())
     style.apply(app)
+    support.setup_logging()
     w = MainWindow()
+    support.install_excepthook(lambda: w, _open_file)
     w.show()
     if argv:  # a project named on the command line; otherwise the user picks one
         w.open_project(argv[0])

@@ -117,9 +117,17 @@ address comes from the folder name, or its parent's when the folder is called `D
 
 Everything it guessed is listed in the log.
 
-### Shortcuts
+### Menus and shortcuts
 
-F5 preview, Ctrl+B build, Ctrl+K check, Ctrl+O open project, Ctrl+N new project.
+**File** (New project, Open project, Open recent, Project settings), **Build** (Preview, Build, Check, Open
+last build, Open output folder) and **Help** (User guide, Report a problem, Open log folder, About).
+Shortcuts: F5 preview, Ctrl+B build, Ctrl+K check, Ctrl+O open project, Ctrl+N new project, F1 user guide.
+
+### If something goes wrong
+
+The app writes a log of what it did to `%LOCALAPPDATA%\PDF Drawing Set\logs\` (**Help > Open log folder**).
+An unexpected error shows a dialog with the details, which **Copy details** puts on the clipboard for a
+problem report (**Help > Report a problem**).
 
 ## The project file
 

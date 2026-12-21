@@ -609,3 +609,73 @@ def test_stale_inputs_are_flagged_beside_build_without_asking(window, project):
     window.open_project(project)
     wait_idle(window)
     assert not window.stale_label.isVisibleTo(window)
+
+
+# --------------------------------------------------------------------------- menus, About, errors
+
+
+def test_menus_show_the_shortcuts(window):
+    menus = {m.title().replace("&", ""): m for m in (a.menu() for a in window.menuBar().actions())}
+    assert list(menus) == ["File", "Build", "Help"]
+
+    def actions(name):
+        return {a.text().replace("&", ""): a.shortcut().toString() for a in menus[name].actions() if a.text()}
+    assert actions("File")["New project…"] == "Ctrl+N" and actions("File")["Open project…"] == "Ctrl+O"
+    assert actions("Build") == {"Preview": "F5", "Build": "Ctrl+B", "Check": "Ctrl+K", "Open last build": "",
+                                "Open output folder": ""}
+    assert "About PDF Drawing Set" in actions("Help") and actions("Help")["User guide"] == "F1"
+    # No project: the Build menu's commands are off, like the buttons.
+    window._sync_menus()
+    assert not window.act_preview.isEnabled() and not window.act_build.isEnabled()
+    assert window.act_new.isEnabled() and window.act_open.isEnabled()
+
+
+@needs_sample
+def test_open_recent_menu(window, project):
+    window.open_project(project)
+    wait_idle(window)
+    texts = [a.text() for a in window.recent_menu.actions()]
+    assert texts == [f"123 MAIN ST    —    {project / '123 MAIN ST.dset.yaml'}"]
+    window._sync_menus()
+    assert window.act_preview.isEnabled() and window.act_settings.isEnabled()
+
+
+def test_about_box_has_the_legal_notices(window):
+    from dset import __version__
+    from dset.gui import support
+    seen = []
+    window.dialog_runner = lambda d: seen.append(d) or False
+    window.show_about()
+    text = seen[0].text.text()
+    assert f"Version {__version__}" in text and "GNU Affero General Public License" in text
+    assert "absolutely no warranty" in text and support.SOURCE_URL in text
+    assert "PyMuPDF" in seen[0].versions and "Qt" in seen[0].versions
+    assert support.licence_file() is not None
+
+
+def test_unexpected_errors_are_logged_and_shown(window, tmp_path, monkeypatch):
+    import logging
+    import sys
+    from dset.gui import support
+    path = support.setup_logging(tmp_path / "logs")
+    shown = []
+    monkeypatch.setattr(support, "show_error", lambda parent, report, opener: shown.append(report))
+    old = sys.excepthook
+    try:
+        support.install_excepthook(lambda: window, window.opener)
+        try:
+            raise ValueError("something odd")
+        except ValueError:
+            sys.excepthook(*sys.exc_info())
+    finally:
+        sys.excepthook = old
+    window.log("a line from the window")
+    for h in logging.getLogger("dset").handlers:
+        h.flush()
+    text = path.read_text(encoding="utf-8")
+    assert len(shown) == 1 and "ValueError: something odd" in shown[0]
+    assert "ValueError: something odd" in text and "a line from the window" in text
+    for h in list(logging.getLogger("dset").handlers):  # leave no file open for other tests
+        if getattr(h, "baseFilename", "").startswith(str(tmp_path)):
+            logging.getLogger("dset").removeHandler(h)
+            h.close()

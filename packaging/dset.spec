@@ -42,7 +42,10 @@ EXCLUDES = ["tkinter", "PySide6.QtNetwork", "PySide6.QtQml", "PySide6.QtQuick", 
             "PySide6.QtMultimedia", "PySide6.QtOpenGL", "PySide6.QtPdf", "PySide6.Qt3DCore", "matplotlib",
             "numpy", "PIL", "pytest"]
 
-gui = Analysis([str(ROOT / "packaging" / "gui_main.py")], pathex=[str(ROOT)], datas=DATAS,
+# The package's details (version, author) for the About box: importlib.metadata reads them.
+from PyInstaller.utils.hooks import copy_metadata  # noqa: E402
+
+gui = Analysis([str(ROOT / "packaging" / "gui_main.py")], pathex=[str(ROOT)], datas=DATAS + copy_metadata("dset"),
                hiddenimports=["PySide6.QtSvg"], excludes=EXCLUDES)
 cli = Analysis([str(ROOT / "packaging" / "cli_main.py")], pathex=[str(ROOT)], excludes=EXCLUDES + ["PySide6"])
 
