@@ -1,9 +1,14 @@
 # PDF Drawing Set (dset)
 
-Combines your Revit sheet export with the consultants' PDFs (civil, structural, T24, survey…) into one
-drawing set, in sheet order, with bookmarks and page labels, and checks it against the sheet index on the
-cover. Each set is saved as a project, so it can be rebuilt in one step whenever a consultant sends a new
-revision. See [SPEC.md](SPEC.md) for the design.
+This tool combine PDFs of architectural drawing sets exported from Revit with PDFs produced by consultants (civil, structural, T24, survey…) and produces a single PDF checked for consistency ready for submission to municipal authorities.
+
+It assumes there is a Revit sheet index on one of the first three sheets in the Revit export, and that index contains placeholders for the consultant sheets. The tool looks for consultant sheet sets in configurable locations and inserts them at the places indicated by the Revit index, along with appropriate PDF bookmarks and page labels. The index and output are checked for consistency.
+
+Each set is saved as a project, so it can be rebuilt in one step whenever a consultant sends a new revision, or there us a new set from Revit.
+
+It does nothing that cannot already be done in a decent PDF Editor, but it does so much more quickly and reliably.
+
+See [SPEC.md](SPEC.md) for the design.
 
 Windows 10 or 11.
 
