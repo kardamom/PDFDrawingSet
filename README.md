@@ -6,11 +6,11 @@ It assumes there is a Revit sheet index on one of the first three sheets in the 
 
 Each set is saved as a project, so it can be rebuilt in one step whenever a consultant sends a new revision, or there us a new set from Revit.
 
-It does nothing that cannot already be done in a decent PDF Editor, but it does so much more quickly and reliably.
+The tool does nothing that cannot already be done in a decent PDF Editor, but it does so more quickly and reliably. It also helps avoid the temptation to embed consultant PDFs in Revit, where they are rasterized and awkward to maintain.
 
 See [SPEC.md](SPEC.md) for the design.
 
-Windows 10 or 11.
+Windows 10 or 11. A desktop app and a set of command line tools.
 
 ## Install
 
@@ -38,14 +38,9 @@ Start the window with:
 
 `dset-gui "Clients\123 Main St\Drawing Set"` opens that project straight away.
 
-## Using the window
-
-The pictures show a made-up project, "123 Main St"; `docs\make_screenshots.py` draws them again after the
-window changes.
-
 ### Projects
 
-A project is its `.dset.yaml` file, the way a document is its `.docx`. It says which PDFs to use, where
+A project is defined by its `.dset.yaml` file. It says which PDFs to use, where
 each goes in the set, and where the combined PDF is saved; the PDFs themselves stay where they are.
 
 The window starts on a page that explains this, with:
